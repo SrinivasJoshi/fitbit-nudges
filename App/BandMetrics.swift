@@ -107,6 +107,9 @@ struct HapticPulseTransaction: Codable {
     let alternate: HapticSetting
     let createdAt: Date
     enum Recovery: Equatable { case alreadyRestored, restore, conflict }
+    /// Past this age a backup is dropped rather than restored: the user may have
+    /// changed the intensity on purpose since (e.g. in Google Health).
+    static let maxRecoveryAge: TimeInterval = 10 * 60
     init(original: HapticSetting, supported: Set<UInt64>) throws {
         guard [2, 3].contains(original.intensity), supported.isSuperset(of: [2, 3]) else { throw Proto.Failure.invalid }
         self.original = original

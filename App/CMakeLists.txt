@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 project(Pebble LANGUAGES C Swift)
 add_subdirectory(../Native Native)
+# Bundle IDs are unique across all Apple developer teams; a free Personal Team
+# needs its own. build-ios.sh passes one derived from the team ID.
+set(AIR_BUNDLE_ID "com.medpar.air.companion" CACHE STRING "App bundle identifier")
 file(GLOB app_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.swift" "${CMAKE_CURRENT_SOURCE_DIR}/UI/*.swift")
 add_executable(Pebble MACOSX_BUNDLE ${app_sources} Assets.xcassets)
 configure_file("${AIR_GOLDEN_GATE}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/GoldenGate-LICENSE.txt" COPYONLY)
@@ -17,7 +20,7 @@ target_link_libraries(Pebble PRIVATE air-transport "-framework CoreBluetooth" "-
 set_target_properties(Pebble PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
     XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
-    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.medpar.air.companion"
+    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${AIR_BUNDLE_ID}"
     XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/../Native/air_transport.h"
     XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
     XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/Pebble.entitlements"

@@ -37,10 +37,19 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
     private var pulseTimer: Timer?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var completedPulseGroups = 0
+    private var completedToggles = 0
     private var pulseSucceeded = false
     private var pulseCompletion: ((Bool) -> Void)?
     private var primeCompletion: ((Bool) -> Void)?
     private var pulseReady = false
+    /// The session found a leftover pulse backup and restored it first; once
+    /// restored it carries on with the purpose it was started for.
+    private var startedInRecovery = false
+    /// Set while the silent-audio keep-alive runs: iOS won't suspend the app then,
+    /// so the background-time cutoff below doesn't apply.
+    var keptAliveInBackground = false
+    /// Background seconds a pulse group needs (writes plus restore) before starting.
+    private static let pulseGroupBackgroundMargin: TimeInterval = 8
     var observingEvents: Bool { if case .observe = purpose { return true }; return false }
     var canStart: Bool { !active && closing == nil && !preview && keysReady }
     var canPulse: Bool { canStart && [2, 3].contains(haptic?.intensity ?? 0) && capabilities?.hapticIntensities.isSuperset(of: [2, 3]) == true }
@@ -95,6 +104,13 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
         guard captureEnabled, fragments.count < 512 else { return }
         fragments.append(["direction": direction, "data": data.base64EncodedString(), "time": ISO8601DateFormatter().string(from: Date())])
     }
+    /// The band that last completed a key handshake; preferred over any other
+    /// "Air" nearby. Falls back to any Air after `rememberedBandGrace` seconds
+    /// (the iOS identifier changes if the band is forgotten and re-paired).
+    private static let verifiedBandKey = "verifiedBandID"
+    private static let rememberedBandGrace: TimeInterval = 10
+    private var rememberedBand: UUID? { UserDefaults.standard.string(forKey: Self.verifiedBandKey).flatMap(UUID.init(uuidString:)) }
+    private var scanStarted = Date()
     private let service = CBUUID(string: "FD62")
     private let legacy = CBUUID(string: "ABBAFF00-E56A-484C-B832-8B17CF6CBFE8")
     private let txID = CBUUID(string: "ABBAFF01-E56A-484C-B832-8B17CF6CBFE8")
@@ -126,7 +142,7 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
     }
     private func cache() {
         guard !preview else { return }
-        do { try JSONEncoder().encode(Snapshot(alarms: alarms, activity: activity, lastRead: lastRead, deviceInfo: deviceInfo)).write(to: document("band-snapshot.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        do { try writeLocalOnly(JSONEncoder().encode(Snapshot(alarms: alarms, activity: activity, lastRead: lastRead, deviceInfo: deviceInfo)), to: document("band-snapshot.json")) }
         catch { record("cache_failed") }
     }
     func refreshKeys() { keysReady = (try? DeviceKeys.load()) != nil }
@@ -165,7 +181,10 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
     func observeEvents() { begin(.observe) }
     /// Suspends until the current session ends; true when it succeeded.
     func run(_ start: () -> Void) async -> Bool {
-        await withCheckedContinuation { continuation in
+        // Another session is already running: this request didn't start, so don't
+        // borrow that session's result.
+        guard !active else { return false }
+        return await withCheckedContinuation { continuation in
             var resumed = false
             finishWaiters.append { ok in if !resumed { resumed = true; continuation.resume(returning: ok) } }
             start()
@@ -214,16 +233,25 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
         let recoveryURL = document("haptic-pulse-transaction.json")
         pendingPulse = nil
         if FileManager.default.fileExists(atPath: recoveryURL.path) {
+            // Unreadable (iPhone locked since restart): keep it and try later.
+            guard let raw = try? Data(contentsOf: recoveryURL) else {
+                status = "Vibration backup unavailable"; detail = "Unlock your iPhone before retrying. The recovery backup has been preserved."; return
+            }
             do {
-                let saved = try JSONDecoder().decode(HapticPulseTransaction.self, from: Data(contentsOf: recoveryURL))
+                let saved = try JSONDecoder().decode(HapticPulseTransaction.self, from: raw)
                 let expected = try HapticPulseTransaction(original: saved.original, supported: [2, 3])
                 guard expected.alternate.matches(saved.alternate) else { throw Proto.Failure.invalid }
                 pendingPulse = saved
+            } catch {
+                // Readable but corrupt: it can never be used, and keeping it would block
+                // every session. Set it aside; check the intensity in Google Health.
+                let aside = document("haptic-pulse-transaction.corrupt.json")
+                try? FileManager.default.removeItem(at: aside)
+                try? FileManager.default.moveItem(at: recoveryURL, to: aside)
             }
-            catch { status = "Vibration backup unavailable"; detail = "Unlock your iPhone before retrying. The recovery backup has been preserved."; return }
         }
         session = UUID()
-        completedPulseGroups = 0; pulseSucceeded = false; pulseReady = false
+        completedPulseGroups = 0; completedToggles = 0; pulseSucceeded = false; pulseReady = false; startedInRecovery = false
         purpose = requested; phase = .alarms; beforeWrite = nil; writeSent = false; writeVerified = false; correctedCreation = false
         active = true; didRead = false; hasStarted = false; sent = 0; received = 0; events = []; fragments = []; outgoing = []; observedEventCount = 0; systemSharingReady = false
         if case .observe = requested { observedEvents = [] }
@@ -262,9 +290,14 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
             connect(verified); return
         }
         let known = central.retrieveConnectedPeripherals(withServices: [service, legacy])
-        if known.count == 1 { connect(known[0]) }
+        if let id = rememberedBand, let match = known.first(where: { $0.identifier == id }) { connect(match) }
+        else if known.count == 1 { connect(known[0]) }
         else if known.count > 1 { finish("More than one band found", "Move other Fitbit devices away before trying again.") }
-        else { central.scanForPeripherals(withServices: [service, legacy], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]) }
+        else {
+            scanStarted = Date()
+            // Duplicates on so a skipped stranger is seen again once the grace period ends.
+            central.scanForPeripherals(withServices: [service, legacy], options: [CBCentralManagerScanOptionAllowDuplicatesKey: rememberedBand != nil])
+        }
     }
     private func connect(_ peripheral: CBPeripheral) {
         guard active, band == nil else { return }
@@ -278,6 +311,8 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name,
               name.localizedCaseInsensitiveContains("air") else { return }
+        if let id = rememberedBand, peripheral.identifier != id,
+           Date().timeIntervalSince(scanStarted) < Self.rememberedBandGrace { return }
         connect(peripheral)
     }
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
@@ -412,16 +447,11 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
         let state = air_transport_state(transport)
         if state == 2 && !didRead {
             authenticatedPeripheralID = band?.identifier
+            if let id = band?.identifier { UserDefaults.standard.set(id.uuidString, forKey: Self.verifiedBandKey) }
             didRead = true; status = "Reading alarms"; record("authenticated")
             var resource: UInt32 = 0
-            if pendingPulse != nil { phase = .pulseProbe; status = "Checking vibration recovery"; beginPulseWindow(); resource = 3 }
-            else {
-                switch purpose {
-                case .pulse, .primePulse: phase = .capabilities; status = "Checking vibration support"; resource = 1
-                case .activity: phase = .activity; status = "Reading activity"; resource = 2
-                default: break
-                }
-            }
+            if pendingPulse != nil { phase = .pulseProbe; status = "Checking vibration recovery"; startedInRecovery = true; beginPulseWindow(); resource = 3 }
+            else { let first = firstRead(); phase = first.phase; status = first.title; resource = first.resource }
             let result = air_transport_read(transport, resource)
             guard result == 0 else { record("read_error", value: String(result)); finish("Couldn’t read alarms", "No settings were changed."); return }
             // A new request schedules a timer after the previous work() result.
@@ -431,6 +461,25 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
             pump = Timer(timeInterval: max(0.001, Double(delay) / 1000), repeats: false) { [weak self] _ in self?.work() }
             if let pump { RunLoop.main.add(pump, forMode: .common) }
         }
+    }
+    /// The first read for the session's purpose, once any pulse recovery is done.
+    private func firstRead() -> (phase: Phase, resource: UInt32, title: String) {
+        switch purpose {
+        case .pulse, .primePulse: return (.capabilities, 1, "Checking vibration support")
+        case .activity: return (.activity, 2, "Reading activity")
+        default: return (.alarms, 0, "Reading alarms")
+        }
+    }
+    /// CoAP 4.xx/5.xx, or a transport-level failure.
+    private static func rejected(_ code: Int32) -> Bool { code >= 128 || code < 0 }
+    /// Stops the pattern early and puts the original intensity back. Counts as
+    /// delivered when at least one full pulse already buzzed.
+    private func abortPulse(_ reason: String) {
+        record("pulse_aborted", value: reason)
+        pulseTimer?.invalidate(); pulseTimer = nil
+        pulseSucceeded = completedPulseGroups > 0
+        guard let pendingPulse else { finish("Vibration recovery needed", "Refresh to inspect the saved setting."); return }
+        sendPulseSetting(pendingPulse.original, phase: .pulseRestoring)
     }
     private func handleResponse(code: Int32, body: Data) {
         guard active else { return }
@@ -490,7 +539,7 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
                 catch { finish("Couldn’t preserve vibration setting", "Nothing was changed."); return }
                 pendingPulse = transaction
                 beginPulseWindow()
-                completedPulseGroups = 0
+                completedPulseGroups = 0; completedToggles = 0
                 emitPulseOn()
             } else if case let .haptic(original, value) = purpose {
                 guard let fresh = haptic, fresh.configuration == original.configuration,
@@ -535,6 +584,7 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
             // then switch straight back (buzz). No read between: a read per toggle
             // is what made every pattern take so long they felt identical.
             record("pulse_on", value: String(code))
+            if Self.rejected(code) { abortPulse("on_\(code)"); return }
             guard case .pulse(let pattern) = purpose, let pendingPulse else { finish("Vibration recovery needed", "Refresh to inspect the saved setting."); return }
             pulseTimer = Timer(timeInterval: pattern.holdSeconds, repeats: false) { [weak self] _ in
                 self?.sendPulseSetting(pendingPulse.original, phase: .pulseOff)
@@ -542,8 +592,26 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
             if let pulseTimer { RunLoop.main.add(pulseTimer, forMode: .common) }
         case .pulseOff:
             record("pulse_off", value: String(code))
+            if Self.rejected(code) { abortPulse("off_\(code)"); return }
             guard case .pulse(let pattern) = purpose else { finish("Vibration recovery needed", "Refresh to inspect the saved setting."); return }
+            completedToggles += 1
+            if completedToggles < pattern.togglesPerPulse {
+                pulseTimer = Timer(timeInterval: 0.05, repeats: false) { [weak self] _ in self?.emitPulseOn() }
+                if let pulseTimer { RunLoop.main.add(pulseTimer, forMode: .common) }
+                return
+            }
+            completedToggles = 0
             completedPulseGroups += 1
+            // Without keep-alive, iOS gives a backgrounded app only seconds; stop
+            // early rather than be suspended mid-pattern on the alternate intensity.
+            let remaining = UIApplication.shared.backgroundTimeRemaining
+            if UIApplication.shared.applicationState == .background {
+                record("pulse_bg_remaining", value: remaining > 1e6 ? "unlimited" : String(Int(remaining)))
+            }
+            if completedPulseGroups < pattern.pulses, !keptAliveInBackground,
+               remaining < Self.pulseGroupBackgroundMargin {
+                abortPulse("background_time"); return
+            }
             if completedPulseGroups < pattern.pulses {
                 pulseTimer = Timer(timeInterval: pattern.gap, repeats: false) { [weak self] _ in self?.emitPulseOn() }
                 if let pulseTimer { RunLoop.main.add(pulseTimer, forMode: .common) }
@@ -552,17 +620,29 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
                 read(3, phase: .pulseFinalVerify, title: "Checking vibration setting")
             }
         case .pulseFinalVerify:
-            guard code == 69, let current = try? HapticSetting(data: body), pendingPulse?.recovery(for: current) == .alreadyRestored else {
-                finish("Vibration recovery needed", "Refresh to inspect the saved setting."); return
-            }
             pulseSucceeded = true
-            completePulse(current)
+            guard let pendingPulse else { finish("Vibration recovery needed", "Refresh to inspect the saved setting."); return }
+            // A lost final restore (or unreadable reply) would leave the band on the
+            // alternate intensity: send the original once more and verify again.
+            guard code == 69, let current = try? HapticSetting(data: body) else {
+                sendPulseSetting(pendingPulse.original, phase: .pulseRestoring); return
+            }
+            switch pendingPulse.recovery(for: current) {
+            case .alreadyRestored: completePulse(current)
+            case .restore: sendPulseSetting(pendingPulse.original, phase: .pulseRestoring)
+            case .conflict: finish("Vibration recovery needed", "Refresh to inspect the saved setting.")
+            }
         case .pulseProbe:
             guard code == 69, let current = try? HapticSetting(data: body), let pendingPulse else {
                 finish("Vibration recovery needed", "Refresh to inspect the saved setting."); return
             }
             switch pendingPulse.recovery(for: current) {
             case .alreadyRestored: completePulse(current)
+            case .restore where Date().timeIntervalSince(pendingPulse.createdAt) > HapticPulseTransaction.maxRecoveryAge:
+                // Too old to trust: the user may have chosen this intensity since
+                // (e.g. in Google Health). Drop the backup instead of undoing that.
+                record("pulse_backup_expired")
+                completePulse(current)
             case .restore: sendPulseSetting(pendingPulse.original, phase: .pulseRestoring)
             case .conflict: finish("Vibration setting changed", "The current value differs from both saved states. The app has preserved the backup and will not overwrite another change.")
             }
@@ -606,7 +686,7 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
     private func beginPulseWindow() {
         if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask); backgroundTask = .invalid }
         timeout?.invalidate()
-        timeout = Timer(timeInterval: 25, repeats: false) { [weak self] _ in
+        timeout = Timer(timeInterval: 45, repeats: false) { [weak self] _ in
             self?.finish("Vibration recovery needed", "Refresh to inspect the saved setting.")
         }
         if let timeout { RunLoop.main.add(timeout, forMode: .common) }
@@ -635,6 +715,21 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
         catch { finish("Recovery backup retained", "The original setting was verified, but the recovery file could not be cleared."); return }
         pendingPulse = nil; haptic = value
         record("pulse_original_verified")
+        if startedInRecovery && !pulseSucceeded {
+            // Recovery was only the preamble: carry on with what this session is for,
+            // so a nudge after a leftover backup still buzzes.
+            startedInRecovery = false
+            // Back to the ordinary session timeout (beginPulseWindow replaced it).
+            timeout?.invalidate()
+            let observing: Bool = { if case .observe = purpose { return true }; return false }()
+            timeout = Timer(timeInterval: observing ? 120 : 35, repeats: false) { [weak self] _ in
+                self?.finish(observing ? "Observation ended" : "Connection timed out", "Connection closed. Your band keeps tracking.")
+            }
+            if let timeout { RunLoop.main.add(timeout, forMode: .common) }
+            let first = firstRead()
+            read(first.resource, phase: first.phase, title: first.title)
+            return
+        }
         finish(pulseSucceeded ? "Vibration complete" : "Vibration setting restored", "Original intensity restored and read back from your Air.")
     }
     private func read(_ resource: UInt32, phase: Phase, title: String) {
@@ -643,6 +738,16 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
         guard air_transport_read(transport, resource) == 0 else { finish("Connection ended", "Refresh to see the latest band state."); return }
         work()
     }
+    /// Band readings and logs stay on this iPhone: an atomic write replaces the
+    /// file, so the backup exclusion is set again after every write.
+    private func writeLocalOnly(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var local = url, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? local.setResourceValues(values)
+    }
+    /// Removes the USB diagnostic capture left by an earlier diagnostic launch.
+    func clearDiagnosticCapture() { try? FileManager.default.removeItem(at: document("transport-diagnostic.json")) }
     private func document(_ name: String) -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
     }
@@ -663,7 +768,7 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
             detail = "The original setting is backed up. Refresh checks it before any further changes; a conflicting setting is never overwritten."
         }
         if captureEnabled, let data = try? JSONSerialization.data(withJSONObject: fragments) {
-            try? data.write(to: document("transport-diagnostic.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try? writeLocalOnly(data, to: document("transport-diagnostic.json"))
         }
         record("ended", value: status)
         let callback = pulseCompletion; pulseCompletion = nil
@@ -688,9 +793,8 @@ final class BandConnection: NSObject, ObservableObject, CBCentralManagerDelegate
     private func record(_ event: String, value: String = "") {
         events.append(["event": event, "value": value, "time": ISO8601DateFormatter().string(from: Date())])
         let report: [String: Any] = ["events": events, "sentFragments": sent, "receivedFragments": received]
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("connection-report.json")
         if let data = try? JSONSerialization.data(withJSONObject: report, options: .prettyPrinted) {
-            try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try? writeLocalOnly(data, to: document("connection-report.json"))
         }
     }
 }

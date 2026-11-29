@@ -33,6 +33,7 @@ final class AlertCenter: NSObject, ObservableObject, CXCallObserverDelegate, UNU
             guard let self, let reading = self.band?.activity else { return }
             self.handle(reading)
         }.store(in: &bag)
+        keepAlive.$running.receive(on: DispatchQueue.main).sink { [weak band] running in band?.keptAliveInBackground = running }.store(in: &bag)
         if library.data.alerts.keepAlive { keepAlive.start() }
         scheduleNextCheck()
     }
@@ -175,7 +176,7 @@ final class AlertCenter: NSObject, ObservableObject, CXCallObserverDelegate, UNU
     }
 
     private func postWebhook(_ event: AlertEvent, steps: Int?, goal: Int) {
-        guard let raw = library?.data.alerts.webhookURL, let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return }
+        guard let raw = library?.data.alerts.webhookURL, let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -179,7 +179,7 @@ struct AlertEditor: View {
             }
             if rule.enabled {
                 Section("Pattern") {
-                    ForEach(BuzzPattern.allCases) { pattern in
+                    ForEach(BuzzPattern.allCases.filter { $0 != .nudge }) { pattern in
                         Button { update { $0.pattern = pattern } } label: {
                             HStack {
                                 Text(pattern.title).foregroundStyle(Tone.ink)
@@ -255,7 +255,7 @@ struct PatternsView: View {
     var body: some View {
         List {
             Section {
-                ForEach(BuzzPattern.allCases) { pattern in
+                ForEach(BuzzPattern.allCases.filter { $0 != .nudge }) { pattern in
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(pattern.title)
@@ -419,10 +419,7 @@ struct KeyView: View {
                 let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let data = try Data(contentsOf: url)
                 guard data.count <= 16384 else { throw DeviceKeys.Failure.invalid }
-                let keys = try JSONDecoder().decode(DeviceKeys.self, from: data); try keys.validate()
-                let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("device-keys.json")
-                try data.write(to: destination, options: [.atomic, .completeFileProtection])
-                _ = try DeviceKeys.load(); band.refreshKeys()
+                try DeviceKeys.store(data); band.refreshKeys()
                 message = "Keys stored. You can delete the file you imported."
             } catch { message = "That file doesn’t contain two valid Air device keys." }
         }

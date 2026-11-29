@@ -10,7 +10,11 @@ final class Services {
     let alerts = AlertCenter()
     let keepAlive = KeepAlive()
     let liveHeart = LiveHeartRate()
-    private init() { alerts.bind(library: library, band: band, keepAlive: keepAlive) }
+    let customAlarms = CustomAlarmCenter()
+    private init() {
+        alerts.bind(library: library, band: band, keepAlive: keepAlive)
+        customAlarms.bind(library: library, band: band, alerts: alerts)
+    }
 }
 
 @main
@@ -38,6 +42,7 @@ struct PebbleApp: App {
                 .environmentObject(services.alerts)
                 .environmentObject(services.keepAlive)
                 .environmentObject(services.liveHeart)
+                .environmentObject(services.customAlarms)
                 .tint(Tone.moss)
                 .onAppear(perform: launchArguments)
                 .onChange(of: scene) { _, state in
@@ -48,6 +53,7 @@ struct PebbleApp: App {
                         services.alerts.scheduleNextCheck()
                         let stale = band.lastRead.map { Date().timeIntervalSince($0) > 600 } ?? true
                         if stale, band.canStart, !services.library.preview, !Self.diagnostic { band.start() }
+                        services.customAlarms.resume()
                     case .background:
                         // With keep-alive off, never hold the band from Google Health.
                         if !services.library.data.alerts.keepAlive { band.stop() }
@@ -61,11 +67,15 @@ struct PebbleApp: App {
     private static var diagnostic: Bool { ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--diagnostic") } }
 
     /// USB acceptance controls (`devicectl … process launch -- --diagnostic …`).
+    /// Compiled in only with `-D AIR_DIAGNOSTICS` (add it to OTHER_SWIFT_FLAGS);
+    /// `--tab` and `--preview` always work, for simulator screenshots.
     private func launchArguments() {
         let arguments = ProcessInfo.processInfo.arguments
         let band = services.band
         if let index = arguments.firstIndex(of: "--tab"), arguments.count > index + 1 { tab = Int(arguments[index + 1]) ?? 0 }
         if arguments.contains("--preview") { services.library.setPreview(true); band.setPreview(true); return }
+        if !Self.diagnostic { band.clearDiagnosticCapture() }
+        #if AIR_DIAGNOSTICS
         if arguments.contains("--diagnostic-refresh") { band.enableDiagnosticCapture(); band.start(); return }
         guard let index = arguments.firstIndex(of: "--diagnostic"), arguments.count > index + 1 else { return }
         let operation = arguments[index + 1], argument = arguments.count > index + 2 ? arguments[index + 2] : nil
@@ -90,17 +100,16 @@ struct PebbleApp: App {
             band.enableDiagnosticCapture(); band.vibrate(pattern); return
         }
         band.runDiagnostic(operation, alarmID: argument.flatMap(UInt64.init))
+        #endif
     }
 }
 
 struct RootView: View {
     @Binding var tab: Int
     var body: some View {
-        TabView(selection: $tab) {
-            TodayScreen().tabItem { Label("Today", systemImage: "circle.dotted.circle") }.tag(0)
-            AlarmsScreen().tabItem { Label("Alarms", systemImage: "alarm") }.tag(1)
-            TrendsScreen().tabItem { Label("Trends", systemImage: "chart.line.uptrend.xyaxis") }.tag(2)
-            BandScreen().tabItem { Label("Band", image: "PebbleTab") }.tag(3)
-        }
+        // Minimal, Clock-app style: one screen of reminders, with a gear that
+        // opens Settings (device key, test, background). The other feature
+        // screens remain in the project but are no longer in the navigation.
+        NudgesScreen()
     }
 }

@@ -28,6 +28,7 @@ struct StepCountIntent: AppIntent {
     static var title: LocalizedStringResource = "Get Steps"
     static var description = IntentDescription("Reads today’s step count from your Fitbit Air.")
     static var openAppWhenRun = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Int> & ProvidesDialog {
         let band = Services.shared.band
@@ -43,6 +44,7 @@ struct BatteryIntent: AppIntent {
     static var title: LocalizedStringResource = "Get Band Battery"
     static var description = IntentDescription("Reads your Fitbit Air’s battery level.")
     static var openAppWhenRun = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Int> & ProvidesDialog {
         let band = Services.shared.band

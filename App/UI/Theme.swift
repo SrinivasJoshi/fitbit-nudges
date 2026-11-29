@@ -29,9 +29,9 @@ enum Tone {
 extension Font {
     /// Condensed figures for numbers that should read at a glance.
     static func figure(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight).width(.condensed)
+        .system(size: size, weight: weight)
     }
-    static let eyebrow = Font.system(size: 11, weight: .semibold).width(.expanded)
+    static let eyebrow = Font.footnote.weight(.semibold)
 }
 
 struct Eyebrow: View {

@@ -16,6 +16,8 @@ swiftc App/Alarms.swift App/BandMetrics.swift tests/AlarmParserTests.swift -o .p
 .private/alarm-parser-tests
 swiftc App/Fitness.swift App/Alerts.swift tests/FitnessTests.swift -o .private/fitness-tests
 .private/fitness-tests
-swiftc App/Fitness.swift App/Alerts.swift App/AppStore.swift tests/StoreTests.swift -o .private/store-tests
+swiftc App/Fitness.swift App/Alerts.swift App/AppStore.swift App/CustomAlarms.swift tests/StoreTests.swift -o .private/store-tests
 .private/store-tests
+swiftc App/CustomAlarms.swift tests/CustomAlarmTests.swift -o .private/custom-alarm-tests
+.private/custom-alarm-tests
 "$python_bin" -m unittest discover -s tests -q

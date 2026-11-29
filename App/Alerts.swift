@@ -7,7 +7,7 @@ import Foundation
 /// make the Air vibrate. Fine sub-second rhythms aren't possible (every change is
 /// a Bluetooth round-trip), so patterns differ by pulse count and gap length.
 enum BuzzPattern: String, Codable, CaseIterable, Identifiable {
-    case single, double, triple, longGap, urgent
+    case single, double, triple, longGap, urgent, nudge
     var id: String { rawValue }
     var pulses: Int {
         switch self {
@@ -15,6 +15,7 @@ enum BuzzPattern: String, Codable, CaseIterable, Identifiable {
         case .double, .longGap: return 2
         case .triple: return 3
         case .urgent: return 5
+        case .nudge: return 3
         }
     }
     /// Seconds between the end of one pulse and the start of the next. Wide gaps
@@ -25,10 +26,14 @@ enum BuzzPattern: String, Codable, CaseIterable, Identifiable {
         case .double, .triple: return 1.8
         case .longGap: return 3.4
         case .urgent: return 0.9
+        case .nudge: return 0.8
         }
     }
     /// Seconds the alternate intensity is held before restoring, shaping one pulse.
-    var holdSeconds: TimeInterval { self == .urgent ? 0.2 : 0.3 }
+    var holdSeconds: TimeInterval { self == .urgent ? 0.2 : self == .nudge ? 0.1 : 0.3 }
+    /// Back-to-back intensity switches inside one pulse. The band can't vibrate
+    /// harder than High, so a nudge stacks switches to feel like one hard hit.
+    var togglesPerPulse: Int { self == .nudge ? 3 : 1 }
     var groups: Int { pulses }
     var title: String {
         switch self {
@@ -37,6 +42,7 @@ enum BuzzPattern: String, Codable, CaseIterable, Identifiable {
         case .triple: return "Triple"
         case .longGap: return "Long gap"
         case .urgent: return "Urgent"
+        case .nudge: return "Nudge"
         }
     }
     /// Relative beat positions for the glyph (one mark per pulse).

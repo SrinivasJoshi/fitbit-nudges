@@ -26,6 +26,11 @@ struct SavedData: Codable {
     var alertReceipts: [AlertReceipt] = []
     var stepSamples: [StepSample] = []
     var profile = Profile()
+    var customAlarms: [CustomAlarm] = []
+    var customNudgeReceipts: [NudgeReceipt] = []
+    /// Band slots the app has created, so a deleted/edited entry's old slot is
+    /// still recognised as ours and cleared from the band (not left ringing).
+    var ownedBandSlots: [SlotKey] = []
 
     init() {}
     /// Every field is optional on disk so older libraries keep opening.
@@ -42,8 +47,12 @@ struct SavedData: Codable {
         alertReceipts = try c.decodeIfPresent([AlertReceipt].self, forKey: .alertReceipts) ?? []
         stepSamples = try c.decodeIfPresent([StepSample].self, forKey: .stepSamples) ?? []
         profile = try c.decodeIfPresent(Profile.self, forKey: .profile) ?? Profile()
+        customAlarms = try c.decodeIfPresent([CustomAlarm].self, forKey: .customAlarms) ?? []
+        customNudgeReceipts = try c.decodeIfPresent([NudgeReceipt].self, forKey: .customNudgeReceipts) ?? []
+        ownedBandSlots = try c.decodeIfPresent([SlotKey].self, forKey: .ownedBandSlots) ?? []
     }
     var deliveredKeys: Set<String> { Set(alertReceipts.map(\.key)) }
+    var customDeliveredKeys: Set<String> { Set(customNudgeReceipts.map(\.key)) }
 }
 
 final class AppStore: ObservableObject {
@@ -72,7 +81,9 @@ final class AppStore: ObservableObject {
         var next = data; body(&next)
         do {
             if !preview { try JSONEncoder().encode(next).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
-            data = next; return true
+            data = next
+            if !loadFailed { error = nil } // a past write failure is fixed; a load failure stays shown
+            return true
         } catch { self.error = "Couldn’t save your changes. Check available iPhone storage."; return false }
     }
     func setPreview(_ enabled: Bool) {

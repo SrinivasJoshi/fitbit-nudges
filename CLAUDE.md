@@ -1,0 +1,1 @@
+Reinstall: `scripts/reinstall.sh`
