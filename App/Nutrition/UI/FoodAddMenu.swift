@@ -12,39 +12,38 @@ enum FoodAddAction: String, Identifiable, CaseIterable {
         case .scanLabel: "Scan new label"
         }
     }
-    var subtitle: String {
-        switch self {
-        case .speak: "Or just hold +"
-        case .savedMeal: "Log a meal or ingredients"
-        case .newIngredient: "Type in the values"
-        case .scanLabel: "Photo of a nutrition label"
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .speak: "mic"
-        case .savedMeal: "fork.knife"
-        case .newIngredient: "square.and.pencil"
-        case .scanLabel: "camera.viewfinder"
-        }
-    }
 }
 
-/// The + button: a native menu of the ways to add food.
+/// The + button. Tap: the ways to add food. Hold: talk (FoodVoiceHold; Today draws the overlay).
 struct FoodAddMenu: View {
+    let hold: FoodVoiceHold
     let pick: (FoodAddAction) -> Void
+    let voice: (FoodVoiceHandoff?) -> Void
+    @State private var showing = false
+    @GestureState private var pressing = false   // resets when iOS cancels the gesture without onEnded
+
     var body: some View {
-        Menu {
-            ForEach(FoodAddAction.allCases) { action in
-                Button { pick(action) } label: {
-                    Label { Text(action.title); Text(action.subtitle) } icon: { Image(systemName: action.symbol) }
-                }
-            }
-        } label: {
-            Label("Add food", systemImage: "plus")
-        }
-        .menuOrder(.fixed)
-        // ponytail: hold + opens voice; untested on a device whether the toolbar Menu lets the long press through.
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in pick(.speak) })
+        // A toolbar Menu can't host the hold gesture, so the menu is a dialog opened on tap.
+        Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(Tone.moss)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($pressing) { _, state, _ in state = true }
+                .onChanged { hold.press(); hold.drag = $0.translation }
+                .onEnded { _ in
+                    switch hold.release() {
+                    case .tap: showing = true
+                    case .cancel: break
+                    case .voice(let handoff): voice(handoff)
+                    }
+                })
+            // Interrupted (a call, Control Center): onEnded never runs, so stop the mic. Next tick, after a normal onEnded.
+            .onChange(of: pressing) { _, now in if !now { Task { if hold.pressed { _ = hold.release(cancel: true) } } } }
+            .sensoryFeedback(.start, trigger: hold.since) { _, new in new != nil }
+            .confirmationDialog("Add food", isPresented: $showing) {
+                ForEach(FoodAddAction.allCases) { action in Button(action.title) { pick(action) } }
+            } message: { Text("Or hold + to speak.") }
+            .accessibilityLabel("Add food")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { showing = true }
     }
 }

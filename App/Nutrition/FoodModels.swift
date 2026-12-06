@@ -245,6 +245,13 @@ enum APIError: Error, Equatable {
         return (error as? APIError)?.message ?? "The server didn’t answer."
     }
 
+    /// Seconds to wait after a login 429 ("… try again in 15 minutes"); nil for any other error.
+    var lockout: TimeInterval? {
+        guard case .failed(429, let m) = self else { return nil }
+        let minutes = m.firstMatch(of: #/(\d+) minute/#).flatMap { Double($0.1) } ?? 15
+        return minutes * 60
+    }
+
     /// nil for 2xx; otherwise the error to throw, using the body's "error" text.
     static func from(status: Int, body: Data) -> APIError? {
         guard !(200..<300).contains(status) else { return nil }

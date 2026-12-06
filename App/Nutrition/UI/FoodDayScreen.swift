@@ -15,6 +15,9 @@ private struct FoodDayView: View {
     @State private var showingSettings = false
     @State private var adding: FoodAddAction?
     @State private var editing: LogEntry?
+    @State private var addingTo: FoodCategory?   // tapped an empty meal
+    @State private var hold = FoodVoiceHold()
+    @State private var handoff: FoodVoiceHandoff?
     private let session: FoodSession
 
     init(session: FoodSession) { _state = State(initialValue: DayState()); self.session = session }
@@ -25,7 +28,12 @@ private struct FoodDayView: View {
                 Section { header }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                if let error = state.error, state.day != nil {
+                if state.cached {
+                    Section {
+                        Label("Showing what was last loaded", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Tone.ink2)
+                    }
+                    .listRowBackground(Tone.surface)
+                } else if let error = state.error, state.day != nil {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
                     }
@@ -69,19 +77,21 @@ private struct FoodDayView: View {
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Spacer()
-                    FoodAddMenu { adding = $0 }
+                    FoodAddMenu(hold: hold, pick: { adding = $0 }) { handoff = $0; adding = .speak }
                 }
             }
+            .overlay(alignment: .bottom) { if let since = hold.since { FoodHoldOverlay(hold: hold, since: since) } }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showingSettings, onDismiss: reload) { FoodSettingsScreen(session: session) }
-            .sheet(item: $adding, onDismiss: reload) { action in
+            .sheet(item: $adding, onDismiss: { handoff = nil; reload() }) { action in
                 switch action {
                 case .savedMeal: FoodAddEntry(date: state.date)
                 case .newIngredient: FoodIngredientForm(original: nil)
                 case .scanLabel: FoodLabelScan(source: .camera)
-                case .speak: FoodVoiceScreen(date: state.date)
+                case .speak: FoodVoiceScreen(date: state.date, handoff: handoff)
                 }
             }
+            .sheet(item: $addingTo, onDismiss: reload) { FoodAddEntry(date: state.date, category: $0) }
             .sheet(item: $editing, onDismiss: reload) { FoodEditEntry(entry: $0) }
             .onChange(of: state.day) { openForTesting() }
             .sheet(isPresented: $picking) { FoodDayPicker(selected: state.date) { state.show($0) } }
@@ -100,6 +110,9 @@ private struct FoodDayView: View {
         case "new-ingredient": adding = .newIngredient
         case "scan-label": adding = .scanLabel
         case "voice": adding = .speak
+        #if AIR_DIAGNOSTICS
+        case "voice-hold": hold.preview()
+        #endif
         case "edit-entry": editing = all.first { $0.kind == "meal" } ?? all.first
         case "edit-entry-items": editing = all.first { $0.kind != "meal" }
         default: break
@@ -142,12 +155,19 @@ private struct FoodDayView: View {
     private func categorySection(_ category: FoodCategory, entries: [LogEntry]) -> some View {
         Section {
             if entries.isEmpty {
-                Text("Nothing yet").font(.subheadline).foregroundStyle(Tone.ink2)
-                    .listRowBackground(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                Button { addingTo = category } label: {
+                    Text("Nothing yet").font(.subheadline).foregroundStyle(Tone.ink2).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityLabel("Add to \(category.title)")
+                .listRowBackground(RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .strokeBorder(Tone.hairline, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).padding(1))
             } else {
                 ForEach(entries) { entry in
-                    Button { editing = entry } label: { EntryRow(entry: entry) }
+                    Button { editing = entry } label: {
+                        FoodMacroRow(note: entry.portionLabel, protein: entry.protein, carbs: entry.carbs, fat: entry.fat, kcal: entry.kcal) {
+                            Text(entry.displayName)
+                        }
+                    }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button("Delete", systemImage: "trash", role: .destructive) { Task { await state.delete(entry) } }
                         }
@@ -164,6 +184,36 @@ private struct FoodDayView: View {
             .textCase(nil)
             .accessibilityAddTraits(.isHeader)
         }
+    }
+}
+
+/// Holding +: the clock and what letting go will do. The finger stays on +; this only shows.
+private struct FoodHoldOverlay: View {
+    let hold: FoodVoiceHold
+    let since: Date
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(hold.locking ? "Let go to lock. Keep talking after." : hold.cancelling ? "Let go to cancel." : "Listening while you hold. Let go to send, slide up to lock.")
+                .font(.subheadline).foregroundStyle(Tone.ink).multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                Circle().fill(Tone.signal).frame(width: 8, height: 8)
+                TimelineView(.periodic(from: since, by: 1)) { context in
+                    let t = Int(context.date.timeIntervalSince(since))
+                    Text(String(format: "%d:%02d", t / 60, t % 60)).monospacedDigit().foregroundStyle(Tone.signal)
+                }
+                Label("Slide to cancel", systemImage: "chevron.left").font(.subheadline).foregroundStyle(Tone.ink2)
+                Spacer()
+                Image(systemName: hold.locking ? "lock.fill" : hold.cancelling ? "xmark" : "mic.fill")
+                    .font(.title3).foregroundStyle(Tone.onMoss)
+                    .frame(width: 56, height: 56).background(hold.cancelling ? Tone.signal : Tone.moss, in: Circle())
+            }
+            .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 8)
+            .background(Tone.surface, in: Capsule())
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .background(Tone.canvas.opacity(0.85).ignoresSafeArea())
+        .allowsHitTesting(false)
     }
 }
 
@@ -227,39 +277,6 @@ private struct Macro: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct EntryRow: View {
-    let entry: LogEntry
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(entry.displayName).lineLimit(1).foregroundStyle(Tone.ink)
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(entry.portionLabel).foregroundStyle(Tone.moss).lineLimit(1)
-                    grams("P", entry.protein)
-                    grams("C", entry.carbs)
-                    grams("F", entry.fat)
-                }
-                .font(.subheadline)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(Food.number(entry.kcal)).monospacedDigit().foregroundStyle(Tone.ink)
-                Text("kcal").font(.caption).foregroundStyle(Tone.ink2)
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func grams(_ letter: String, _ value: Double) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(letter).font(.caption.weight(.bold)).foregroundStyle(Tone.ink2)
-            (Text(Food.number(value)).foregroundStyle(Tone.ink) + Text("g").foregroundStyle(Tone.ink2)).monospacedDigit()
-        }
-        .lineLimit(1)
     }
 }
 

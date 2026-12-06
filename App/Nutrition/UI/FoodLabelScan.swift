@@ -23,7 +23,7 @@ struct FoodLabelScan: View {
 
     var body: some View {
         if let scan {
-            FoodIngredientForm(original: nil, scan: scan, saved: saved)
+            FoodIngredientForm(original: nil, scan: scan, photo: jpeg, saved: saved)
         } else if manual {
             FoodIngredientForm(original: nil, saved: saved)
         } else {

@@ -4,6 +4,7 @@ import SwiftUI
 /// Speak what you ate → parse → (answer questions) → confirm. Nothing is logged until Confirm.
 struct FoodVoiceScreen: View {
     let date: String
+    var handoff: FoodVoiceHandoff?   // a recording started by holding + on Today
     @Environment(\.dismiss) private var dismiss
     @State private var phase = Phase.recording
     @State private var recorder: AVAudioRecorder?
@@ -95,13 +96,29 @@ struct FoodVoiceScreen: View {
                 if question.contains("couldn't find") {
                     Button("Add ingredient", systemImage: "plus") { addingIngredient = true }
                 }
+                // The server only sends question text, so the common ones get one-tap answers.
+                if question.contains("breakfast, lunch, snacks or dinner") {
+                    chips(FoodCategory.allCases.map { ($0.title, $0.title, false) }, d)
+                }
+                if question.contains("(half, full, or grams)") { chips([("Half", "Half", false), ("Full", "Full", false)], d) }
             } header: { Text("Needs an answer").textCase(nil) }
         }
         ForEach(FoodCategory.allCases) { category in
             let entries = d.entries.filter { $0.category == category }
             if !entries.isEmpty {
                 Section {
-                    ForEach(Array(entries.enumerated()), id: \.offset) { PreviewRow(entry: $0.element) }
+                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                        VStack(alignment: .leading, spacing: 10) {
+                            FoodMacroRow(note: amount(entry), protein: entry.protein, carbs: entry.carbs, fat: entry.fat, kcal: entry.kcal) {
+                                Text(entry.displayName)
+                            }
+                            if entry.kind == "meal" {   // portion picker, sent as a correction
+                                chips(Self.portions.map { label, words, fraction in
+                                    (label, "Make the \(entry.displayName) \(words).", (entry.portionFraction ?? 1) == fraction)
+                                }, d)
+                            }
+                        }
+                    }
                 } header: { Text(category.title).textCase(nil) }
             }
         }
@@ -119,6 +136,25 @@ struct FoodVoiceScreen: View {
         if let error {
             Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal) }
         }
+    }
+
+    private func amount(_ entry: EntryPreview) -> String {
+        let grams = entry.grams.map { "\(Food.number($0)) g" } ?? ""
+        return entry.kind == "meal" ? "Your meal · \(grams)" : grams
+    }
+
+    private static let portions = [("½", "half a portion", 0.5), ("1", "one portion", 1.0), ("1½", "one and a half portions", 1.5)]
+
+    /// One-tap replies: (label, what to send, already picked).
+    private func chips(_ options: [(String, String, Bool)], _ d: VoiceDraft) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(options, id: \.0) { label, text, picked in
+                    PillButton(title: label, prominent: picked) { Task { await reply(d, text) } }.disabled(busy || picked)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
     }
 
     private func confirmBar(_ d: VoiceDraft) -> some View {
@@ -152,7 +188,11 @@ struct FoodVoiceScreen: View {
         let arguments = ProcessInfo.processInfo.arguments
         if let i = arguments.firstIndex(of: "--food-voice-text"), arguments.count > i + 1 { await parse(arguments[i + 1]); return }
         #endif
-        await record()
+        switch handoff {
+        case .send(let r)?: recorder = r; await send()
+        case .keep(let r)?: recorder = r; await listen()
+        case nil: await record()
+        }
     }
 
     /// Records until Stop and send, or the limit, which sends by itself.
@@ -165,8 +205,12 @@ struct FoodVoiceScreen: View {
         guard let r = try? await Task.detached(operation: { try Self.startRecorder() }).value else {
             phase = .failed("Couldn’t start the microphone. Type instead."); return
         }
-        if Task.isCancelled { r.stop(); return }
+        if Task.isCancelled { Self.stop(r); return }
         recorder = r
+        await listen()
+    }
+
+    private func listen() async {
         while let r = recorder, r.isRecording, !Task.isCancelled {
             elapsed = r.currentTime
             if elapsed >= Self.limit { await send(); return }
@@ -175,7 +219,7 @@ struct FoodVoiceScreen: View {
     }
 
     /// 16 kHz mono 16-bit PCM WAV, as /voice/parse wants.
-    nonisolated private static func startRecorder() throws -> AVAudioRecorder {
+    nonisolated fileprivate static func startRecorder() throws -> AVAudioRecorder {
         // playAndRecord + mixWithOthers so KeepAlive’s silent playback isn’t interrupted.
         try AVAudioSession.sharedInstance().setCategory(.playAndRecord, options: [.mixWithOthers, .defaultToSpeaker])
         try AVAudioSession.sharedInstance().setActive(true)
@@ -188,8 +232,10 @@ struct FoodVoiceScreen: View {
         return r
     }
 
-    private func stopRecording() {
-        recorder?.stop(); recorder = nil
+    private func stopRecording() { Self.stop(recorder); recorder = nil }
+
+    fileprivate static func stop(_ r: AVAudioRecorder?) {
+        r?.stop()
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])   // KeepAlive’s category
     }
 
@@ -227,34 +273,47 @@ struct FoodVoiceScreen: View {
     }
 }
 
-private struct PreviewRow: View {
-    let entry: EntryPreview
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(entry.displayName).foregroundStyle(Tone.ink)
-                HStack(spacing: 12) {
-                    Text(amount).foregroundStyle(Tone.moss)
-                    macro("P", entry.protein); macro("C", entry.carbs); macro("F", entry.fat)
-                }
-                .font(.subheadline).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(Food.number(entry.kcal)).monospacedDigit().foregroundStyle(Tone.ink)
-                Text("kcal").font(.caption).foregroundStyle(Tone.ink2)
-            }
+/// What holding + on Today hands to the voice sheet when the finger lifts.
+enum FoodVoiceHandoff { case send(AVAudioRecorder), keep(AVAudioRecorder) }
+
+/// Hold + on Today: records while held. Let go sends, slide up locks (keeps recording in the sheet),
+/// slide left cancels. A press shorter than the hold delay is a tap.
+@MainActor @Observable final class FoodVoiceHold {
+    enum Release { case tap, cancel, voice(FoodVoiceHandoff?) }   // voice(nil): the mic wasn't ready; the sheet records itself
+    private(set) var since: Date?   // listening since; drives the overlay on Today
+    var drag = CGSize.zero
+    private(set) var pressed = false
+    private var presses = 0   // so a late start from an earlier press is ignored
+    private var recorder: AVAudioRecorder?
+    private var failed = false   // no permission or no mic: the sheet shows why
+
+    var locking: Bool { drag.height < -60 }
+    var cancelling: Bool { !locking && drag.width < -60 }
+
+    func press() {
+        guard !pressed else { return }
+        pressed = true; drag = .zero; presses += 1
+        let press = presses
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard pressed, press == presses else { return }
+            since = .now
+            guard await AVAudioApplication.requestRecordPermission(),
+                  let r = try? await Task.detached(operation: { try FoodVoiceScreen.startRecorder() }).value else { if press == presses { failed = true }; return }
+            if pressed, press == presses { recorder = r } else { FoodVoiceScreen.stop(r) }   // let go while the mic was starting
         }
-        .accessibilityElement(children: .combine)
     }
 
-    private var amount: String {
-        let grams = entry.grams.map { "\(Food.number($0)) g" } ?? ""
-        return entry.kind == "meal" ? "Your meal · \(grams)" : grams
+    func release(cancel: Bool = false) -> Release {
+        defer { pressed = false; since = nil; recorder = nil; failed = false }
+        guard since != nil else { return .tap }
+        // Cancelled, or let go while the mic was still starting (the start then stops it).
+        if cancel || cancelling || (recorder == nil && !failed) { FoodVoiceScreen.stop(recorder); return .cancel }
+        return .voice(recorder.map { locking ? .keep($0) : .send($0) })
     }
 
-    private func macro(_ letter: String, _ value: Double) -> some View {
-        (Text(letter).font(.caption.weight(.bold)).foregroundStyle(Tone.ink2) + Text(" \(Food.number(value))g").foregroundStyle(Tone.ink))
-            .monospacedDigit()
-    }
+    #if AIR_DIAGNOSTICS
+    /// --food-open voice-hold: the holding overlay without a microphone (simulator screenshots).
+    func preview() { pressed = true; since = .now }
+    #endif
 }

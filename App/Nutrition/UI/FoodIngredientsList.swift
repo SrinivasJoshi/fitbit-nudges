@@ -26,7 +26,15 @@ struct FoodIngredientsList: View {
                 } else {
                     Section {
                         ForEach(items) { item in
-                            Button { editing = item } label: { IngredientRow(item: item) }
+                            Button { editing = item } label: {
+                                FoodMacroRow(protein: item.protein, carbs: item.carbs, fat: item.fat, kcal: item.kcal, unit: "kcal/100g", decimals: 1) {
+                                    HStack(spacing: 6) {
+                                        Text(item.name)
+                                        if item.isDefault { Text("Default").font(.caption.weight(.semibold)).foregroundStyle(Tone.moss) }
+                                    }
+                                    if let brand = item.brand, !brand.isEmpty { Text(brand).font(.subheadline).foregroundStyle(Tone.ink2) }
+                                }
+                            }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await archive(item) } }
                                 }
@@ -98,45 +106,4 @@ struct FoodIngredientsList: View {
     }
 
     private func show(_ error: Error) { if let text = APIError.message(for: error) { self.error = text } }
-}
-
-/// Same look as Today's EntryRow: name and brand, macros, kcal per 100 g.
-private struct IngredientRow: View {
-    let item: Ingredient
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(item.name).lineLimit(1).foregroundStyle(Tone.ink)
-                    if item.isDefault {
-                        Text("Default").font(.caption.weight(.semibold)).foregroundStyle(Tone.moss)
-                    }
-                }
-                if let brand = item.brand, !brand.isEmpty {
-                    Text(brand).font(.subheadline).foregroundStyle(Tone.ink2).lineLimit(1)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    grams("P", item.protein)
-                    grams("C", item.carbs)
-                    grams("F", item.fat)
-                }
-                .font(.subheadline)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(Food.number(item.kcal)).monospacedDigit().foregroundStyle(Tone.ink)
-                Text("kcal/100g").font(.caption).foregroundStyle(Tone.ink2)
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func grams(_ letter: String, _ value: Double) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(letter).font(.caption.weight(.bold)).foregroundStyle(Tone.ink2)
-            (Text(Food.number(value, decimals: 1)).foregroundStyle(Tone.ink) + Text("g").foregroundStyle(Tone.ink2)).monospacedDigit()
-        }
-        .lineLimit(1)
-    }
 }

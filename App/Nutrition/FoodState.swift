@@ -19,6 +19,10 @@ import Observation
     var date = Food.today()
     private(set) var day: DayLog?
     private(set) var loading = false
+    /// True while the day shown came from the on-disk cache (last load failed).
+    private(set) var cached = false
+    /// The last day loaded, kept across launches for offline use.
+    private static let cacheFile = URL.cachesDirectory.appending(path: "food-day.json")
     var error: String?
     var isToday: Bool { date == Food.today() }
 
@@ -28,14 +32,19 @@ import Observation
         do {
             let fresh = try await FoodAPI.day(requested)
             guard requested == date else { return }
-            day = fresh; error = nil
-        } catch { handle(error) }
+            day = fresh; error = nil; cached = false
+            if requested == Food.today() { try? JSONEncoder().encode(fresh).write(to: Self.cacheFile) }   // offline launches open on today
+        } catch {
+            if requested == date, day == nil || cached, let data = try? Data(contentsOf: Self.cacheFile),
+               let saved = try? JSONDecoder().decode(DayLog.self, from: data), saved.date == requested { day = saved; cached = true }
+            handle(error)
+        }
     }
 
     func show(_ newDate: String) {
         guard newDate != date else { return }
         date = min(newDate, Food.today())
-        if day?.date != date { day = nil }
+        if day?.date != date { day = nil; cached = false }
         error = nil
     }
 

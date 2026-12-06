@@ -16,20 +16,20 @@
 
 ## Not done yet
 **Pages**
-- [ ] Voice 1a: hold-to-talk ("let go to send, slide up to lock"); today holding + opens the sheet already recording (1b)
-- [ ] Voice: Swap buttons, per-row portion pickers, "which paneer?" choice cards (no API for them; corrections go through the reply text)
-- [ ] Scan label: "View photo" link
+- [x] Voice 1a: hold-to-talk on a custom + (tap opens the add dialog; hold records, let go sends, slide up locks into the sheet, slide left cancels). Overlay checked with `--food-open voice-hold`; gesture and real recording phone-only
+- [x] Voice: one-tap answers for the meal question and "half, full" question, ½ / 1 / 1½ pickers on meal rows (sent as replies). Skipped Swap and "which paneer?" cards: the draft carries no candidates
+- [x] Scan label: "View photo" link on the review form opens the uploaded JPEG in a sheet (`--food-view-photo` opens it at once)
 
 **Small leftovers on existing pages**
-- [ ] Tap an empty meal's "Nothing yet" row → Add entry with that meal preselected
-- [ ] Login lockout: grey out "Log in" until the 429 wait is over (today it only shows the server's message)
-- [ ] Offline: keep the last loaded day across launches ("Showing what was last loaded")
+- [x] Tap an empty meal's "Nothing yet" row → Add entry with that meal preselected
+- [x] Login lockout: after a 429, "Log in" turns grey until the wait in the server's message ("try again in 15 minutes") is over; not kept across launches. Look checked with `--food-locked`
+- [x] Offline: today's last load is kept in Caches/food-day.json and shown (cached = true) when loading that date fails
 
-- [ ] Library lists: a 401 shows the message instead of going to login (FoodSession isn't passed to the Library)
+- [x] Library lists: a 401 goes to login (FoodLibraryScreen already observes FoodSession.shared; checked with a bad --food-token on --tab 1, no change needed)
 - [ ] Meals list loads each meal's detail per row (fine now; add totals to GET /meals if the library grows)
-- [ ] Shared bits to dedupe later: portion chips (Edit entry, Add entry), macro rows (several files)
+- [x] Shared bits deduped: one `FoodMacroRow` for Today, Ingredients, Meals list and Voice rows; Edit/Add entry already share `FoodPortionPicker` (Voice ½/1/1½ chips send replies, so they stay)
 
 **Verification / housekeeping**
-- [ ] On the phone: hold + (long press on a toolbar Menu may not fire, or may open the menu too; fallback is Menu(primaryAction:)), a real voice recording (the simulator's mic hangs), recording while KeepAlive is on, camera scan
+- [ ] On the phone: hold + (tap vs hold, slide up/left, KeepAlive after), a real voice recording (the simulator's mic hangs), recording while KeepAlive is on, camera scan
 - [ ] On the phone (no tap automation here): swipe-delete/archive, date pickers, arrows, add menu, typing in search and fields, every Save/Archive/Delete/Log out, Today reloading after a sheet closes
 - [ ] Nothing is committed yet (show the diff first; use the personal identity)

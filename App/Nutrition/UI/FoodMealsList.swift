@@ -85,39 +85,16 @@ private struct MealRow: View {
     @State private var detail: MealDetail?
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(meal.name).lineLimit(1).foregroundStyle(Tone.ink)
-                if let detail {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(detail.items.count) \(detail.items.count == 1 ? "item" : "items") · \(Food.number(detail.rawGrams)) g")
-                            .foregroundStyle(Tone.moss).lineLimit(1).layoutPriority(1)
-                        grams("P", detail.totals.protein)
-                        grams("C", detail.totals.carbs)
-                        grams("F", detail.totals.fat)
-                    }
-                    .font(.footnote)
-                }
-            }
-            Spacer(minLength: 8)
+        Group {
             if let detail {
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(Food.number(detail.totals.kcal ?? 0)).monospacedDigit().foregroundStyle(Tone.ink)
-                    Text("kcal").font(.caption).foregroundStyle(Tone.ink2)
-                }
+                FoodMacroRow(note: "\(detail.items.count) \(detail.items.count == 1 ? "item" : "items") · \(Food.number(detail.rawGrams)) g",
+                             protein: detail.totals.protein, carbs: detail.totals.carbs, fat: detail.totals.fat,
+                             kcal: detail.totals.kcal ?? 0, small: true) { Text(meal.name) }
+            } else {
+                Text(meal.name).lineLimit(1).foregroundStyle(Tone.ink).padding(.vertical, 2)
             }
         }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
         .task(id: meal.updatedAt) { detail = try? await FoodAPI.meal(meal.id) }
-    }
-
-    private func grams(_ letter: String, _ value: Double?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(letter).font(.caption.weight(.bold)).foregroundStyle(Tone.ink2)
-            (Text(Food.number(value ?? 0)).foregroundStyle(Tone.ink) + Text("g").foregroundStyle(Tone.ink2)).monospacedDigit()
-        }
-        .lineLimit(1).minimumScaleFactor(0.8)
     }
 }
 

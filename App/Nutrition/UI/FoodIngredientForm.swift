@@ -4,6 +4,7 @@ import SwiftUI
 struct FoodIngredientForm: View {
     let original: Ingredient?
     var scan: LabelScan? = nil   // from FoodLabelScan: prefills a new ingredient and sends labelScanId
+    var photo: Data? = nil       // the JPEG that was scanned, for "View photo"
     var saved: (Ingredient) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
@@ -20,6 +21,7 @@ struct FoodIngredientForm: View {
     @State private var busy = false
     @State private var error: String?
     @State private var confirmingArchive = false
+    @State private var viewingPhoto = false
 
     private var editing: Ingredient? { original ?? loaded }
     private var genericName: String? { trimmed(generic)?.lowercased() }
@@ -40,6 +42,7 @@ struct FoodIngredientForm: View {
                     Section {
                         Text(scan.basis == "derivedFromServing" ? "Converted from per serving to per 100 g." : "Values per 100 g, as printed.")
                             .foregroundStyle(Tone.ink2)
+                        if photo != nil { Button("View photo") { viewingPhoto = true }.foregroundStyle(Tone.moss) }
                         ForEach(scan.warnings ?? [], id: \.self) {
                             Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
                         }
@@ -92,6 +95,11 @@ struct FoodIngredientForm: View {
                     if busy { ProgressView() } else { Button("Save") { Task { await save() } }.disabled(!valid) }
                 }
             }
+            .sheet(isPresented: $viewingPhoto) {
+                if let image = photo.flatMap(UIImage.init(data:)) {
+                    Image(uiImage: image).resizable().scaledToFit().padding().presentationDetents([.medium, .large])
+                }
+            }
             .confirmationDialog("Archive this ingredient?", isPresented: $confirmingArchive, titleVisibility: .visible) {
                 Button("Archive", role: .destructive) { Task { await archive() } }
             } message: { Text("It leaves search. Meals using it keep working.") }
@@ -103,6 +111,8 @@ struct FoodIngredientForm: View {
                 }
             }
             #if AIR_DIAGNOSTICS
+            // --food-view-photo: open the scanned photo at once, for simulator screenshots.
+            .task { if photo != nil, ProcessInfo.processInfo.arguments.contains("--food-view-photo") { viewingPhoto = true } }
             // --food-edit-first: edit mode on the first ingredient, for simulator screenshots.
             .task {
                 guard original == nil, loaded == nil, ProcessInfo.processInfo.arguments.contains("--food-edit-first"),

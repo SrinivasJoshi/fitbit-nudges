@@ -84,3 +84,40 @@ struct FoodNutrientsRow: View {
         }
     }
 }
+
+/// Name on top, then an optional moss note and P · C · F; kcal on the right. Today, Library and Voice list rows.
+struct FoodMacroRow<Title: View>: View {
+    var note: String? = nil
+    let protein: Double?, carbs: Double?, fat: Double?, kcal: Double
+    var unit = "kcal", decimals = 0
+    var small = false   // footnote, for a long note
+    @ViewBuilder var title: Title
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                title.lineLimit(1).foregroundStyle(Tone.ink)
+                HStack(alignment: .firstTextBaseline, spacing: small ? 8 : 12) {
+                    if let note { Text(note).foregroundStyle(Tone.moss).lineLimit(1).layoutPriority(1) }
+                    grams("P", protein); grams("C", carbs); grams("F", fat)
+                }
+                .font(small ? .footnote : .subheadline)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(Food.number(kcal)).monospacedDigit().foregroundStyle(Tone.ink)
+                Text(unit).font(.caption).foregroundStyle(Tone.ink2)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func grams(_ letter: String, _ value: Double?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(letter).font(.caption.weight(.bold)).foregroundStyle(Tone.ink2)
+            (Text(Food.number(value ?? 0, decimals: decimals)).foregroundStyle(Tone.ink) + Text("g").foregroundStyle(Tone.ink2)).monospacedDigit()
+        }
+        .lineLimit(1).minimumScaleFactor(0.8)
+    }
+}

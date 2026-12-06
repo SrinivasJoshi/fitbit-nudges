@@ -49,6 +49,13 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) { if !ok { failures +=
         check(APIError.from(status: 500, body: Data(#"{"error":"internal error"}"#.utf8))?.message == "Something went wrong. Try again.", "500 generic")
         check(APIError.from(status: 502, body: Data("<html>".utf8))?.message == "The server didn’t answer.", "non-JSON body")
 
+        // Login lockout: the wait comes from the 429 text; other errors don't lock.
+        check(APIError.failed(status: 429, message: "too many wrong attempts, try again in 15 minutes").lockout == 900, "429 lockout")
+        check(APIError.failed(status: 429, message: "slow down").lockout == 900 && APIError.unauthorized("wrong password").lockout == nil, "lockout fallback")
+
+        // Offline cache: a day survives an encode/decode round trip.
+        check(try! JSONDecoder().decode(DayLog.self, from: JSONEncoder().encode(day)) == day, "day round trip")
+
         // Cancelled requests show nothing; everything else has text.
         check(APIError.message(for: CancellationError()) == nil, "cancel is silent")
         check(APIError.message(for: APIError.offline) == "You’re offline.", "offline text")
