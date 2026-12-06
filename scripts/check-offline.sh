@@ -20,4 +20,6 @@ swiftc App/Fitness.swift App/Alerts.swift App/AppStore.swift App/CustomAlarms.sw
 .private/store-tests
 swiftc App/CustomAlarms.swift tests/CustomAlarmTests.swift -o .private/custom-alarm-tests
 .private/custom-alarm-tests
+swiftc App/Nutrition/FoodModels.swift tests/FoodModelTests.swift -o .private/food-model-tests
+.private/food-model-tests
 "$python_bin" -m unittest discover -s tests -q

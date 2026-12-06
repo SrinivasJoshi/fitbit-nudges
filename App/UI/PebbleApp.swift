@@ -107,9 +107,12 @@ struct PebbleApp: App {
 struct RootView: View {
     @Binding var tab: Int
     var body: some View {
-        // Minimal, Clock-app style: one screen of reminders, with a gear that
-        // opens Settings (device key, test, background). The other feature
-        // screens remain in the project but are no longer in the navigation.
-        NudgesScreen()
+        // Food log and its library first, then Nudges (unchanged: reminders plus a gear for
+        // Settings). The old feature screens stay in the project, unused.
+        TabView(selection: $tab) {
+            FoodDayScreen().tabItem { Label("Today", systemImage: "calendar") }.tag(0)
+            FoodLibraryScreen().tabItem { Label("Library", systemImage: "books.vertical") }.tag(1)
+            NudgesScreen().tabItem { Label("Nudges", systemImage: "alarm") }.tag(2)
+        }
     }
 }
