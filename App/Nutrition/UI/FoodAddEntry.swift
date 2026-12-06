@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Log a saved meal. A sheet; Today reloads when it closes.
+/// Log a saved meal or loose ingredients. A sheet; Today reloads when it closes.
 struct FoodAddEntry: View {
     let date: String
     var category: FoodCategory? = nil
@@ -12,6 +12,9 @@ struct FoodAddEntry: View {
     @State private var meals: [Meal] = []
     @State private var detail: MealDetail?
     @State private var fraction: Double? = 1
+    @State private var byIngredients = false
+    @State private var lines: [FoodIngredientLine] = []
+    @State private var name = ""
     @State private var busy = false
     @State private var error: String?
 
@@ -19,6 +22,10 @@ struct FoodAddEntry: View {
         self.date = date; self.category = category
         _picked = State(initialValue: category ?? Self.byTime())
         _day = State(initialValue: Food.date(date) ?? Date())
+        #if AIR_DIAGNOSTICS
+        // --food-ingredients: start in ingredients mode (simulator screenshots).
+        _byIngredients = State(initialValue: ProcessInfo.processInfo.arguments.contains("--food-ingredients"))
+        #endif
     }
 
     var body: some View {
@@ -31,39 +38,64 @@ struct FoodAddEntry: View {
                     .pickerStyle(.segmented)
                     DatePicker("For", selection: $day, in: ...Date(), displayedComponents: .date)
                         .environment(\.timeZone, Food.calendar.timeZone)
+                    Picker("Add", selection: $byIngredients) { Text("Meal").tag(false); Text("Ingredients").tag(true) }
+                        .pickerStyle(.segmented)
                 }
-                Section {
-                    TextField("Search your meals", text: $query).autocorrectionDisabled()
-                    ForEach(meals) { meal in
-                        Button { Task { await pick(meal) } } label: { MealRow(meal: meal, detail: detail?.id == meal.id ? detail : nil) }
-                    }
-                }
-                if let detail {
-                    Section("Portion") { FoodPortionPicker(fraction: $fraction) }
-                    .textCase(nil)
-                    if detail.items.isEmpty {
-                        Text("This meal has no ingredients, so it can’t be logged.").foregroundStyle(Tone.ink2)
-                    } else if let f = fraction {
-                        Section("Preview · \(Food.number(detail.rawGrams * f)) g") { Preview(totals: detail.totals, fraction: f) }
-                            .textCase(nil)
-                    }
-                }
+                .listRowBackground(Tone.surface)
+                if byIngredients { ingredients } else { meal }
                 if let error {
-                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal).listRowBackground(Tone.surface)
                 }
             }
-            .listRowBackground(Tone.surface)
             .surfaceRows()
             .navigationTitle("Add food")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
-                        .disabled(busy || fraction == nil || detail?.items.isEmpty != false)
+                    Button("Save") { Task { await save() } }.disabled(busy || !canSave)
                 }
             }
             .task(id: query) { await search() }
+        }
+    }
+
+    private var canSave: Bool {
+        byIngredients ? !lines.isEmpty && lines.items != nil : fraction != nil && detail?.items.isEmpty == false
+    }
+
+    @ViewBuilder private var ingredients: some View {
+        Section { FoodIngredientRows(lines: $lines) }.listRowBackground(Tone.surface)
+        if !lines.isEmpty {
+            Section("Total · \(lines.count) \(lines.count == 1 ? "item" : "items") · \(Food.number(lines.grams)) g") {
+                FoodNutrientsRow(totals: lines.totals)
+            }
+            .textCase(nil)
+            .listRowBackground(Tone.surface)
+        }
+        Section {
+            TextField("Entry name", text: $name)
+        } header: { Text("Name (optional)").textCase(nil) } footer: { Text("Left blank, it’s named from the items.") }
+        .listRowBackground(Tone.surface)
+    }
+
+    @ViewBuilder private var meal: some View {
+        Section {
+            TextField("Search your meals", text: $query).autocorrectionDisabled()
+            ForEach(meals) { meal in
+                Button { Task { await pick(meal) } } label: { MealRow(meal: meal, detail: detail?.id == meal.id ? detail : nil) }
+            }
+        }
+        .listRowBackground(Tone.surface)
+        if let detail {
+            Section("Portion") { FoodPortionPicker(fraction: $fraction) }
+                .textCase(nil).listRowBackground(Tone.surface)
+            if detail.items.isEmpty {
+                Text("This meal has no ingredients, so it can’t be logged.").foregroundStyle(Tone.ink2).listRowBackground(Tone.surface)
+            } else if let f = fraction {
+                Section("Preview · \(Food.number(detail.rawGrams * f)) g") { FoodNutrientsRow(totals: detail.totals, fraction: f) }
+                    .textCase(nil).listRowBackground(Tone.surface)
+            }
         }
     }
 
@@ -90,10 +122,16 @@ struct FoodAddEntry: View {
     }
 
     private func save() async {
-        guard let detail, let f = fraction else { return }
         busy = true; defer { busy = false }
         do {
-            _ = try await FoodAPI.logMeal(date: Food.day(day), category: picked, mealId: detail.id, portion: .fraction(f))
+            if byIngredients {
+                guard let items = lines.items else { return }
+                let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                _ = try await FoodAPI.logItems(date: Food.day(day), category: picked, items: items, name: title.isEmpty ? nil : title)
+            } else {
+                guard let detail, let f = fraction else { return }
+                _ = try await FoodAPI.logMeal(date: Food.day(day), category: picked, mealId: detail.id, portion: .fraction(f))
+            }
             dismiss()
         } catch { handle(error) }
     }
@@ -114,28 +152,6 @@ private struct MealRow: View {
             }
             Spacer()
             if detail != nil { Image(systemName: "checkmark").foregroundStyle(Tone.moss) }
-        }
-    }
-}
-
-private struct Preview: View {
-    let totals: NutrientTotals, fraction: Double
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(Food.number((totals.kcal ?? 0) * fraction)).font(.title2).foregroundStyle(Tone.ink)
-                Text("kcal").font(.caption).foregroundStyle(Tone.ink2)
-            }
-            Spacer()
-            value("P", totals.protein); value("C", totals.carbs); value("F", totals.fat); value("Fibre", totals.fibre)
-        }
-        .monospacedDigit()
-        .accessibilityElement(children: .combine)
-    }
-    private func value(_ title: String, _ v: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(v.map { "\(Food.number($0 * fraction, decimals: 1)) g" } ?? "–").foregroundStyle(Tone.ink)
-            Text(title).font(.caption.weight(.bold)).foregroundStyle(Tone.ink2)
         }
     }
 }

@@ -128,6 +128,78 @@ enum FoodPortion: Encodable, Equatable {
     }
 }
 
+/// An ingredient and raw grams: meal items (POST/PUT /meals) and loose log items (POST /log/entries).
+struct GramsItem: Codable, Equatable { var ingredientId: String; var grams: Double }
+
+/// Body for POST /meals and PUT /meals/:id (PUT replaces all items).
+struct MealInput: Encodable, Equatable {
+    var name: String
+    var notes: String?
+    var items: [GramsItem]
+}
+
+/// POST /label-scans. Every value can be null (not on the label); nothing is saved until POST /ingredients with labelScanId.
+struct LabelScan: Decodable, Equatable {
+    struct Values: Decodable, Equatable { var name, brand: String?; var kcal, protein, carbs, fat, fibre: Double? }
+    struct Confidence: Decodable, Equatable { var name, brand, kcal, protein, carbs, fat, fibre: Double? }
+    let scanId: String
+    var basis: String?          // "per100g" | "derivedFromServing" | nil (nothing usable)
+    var ingredient: Values
+    var sugar, saturatedFat: Double?
+    var confidence: Confidence
+    var warnings: [String]?
+}
+
+/// POST /voice/parse and /voice/drafts/:id/reply.
+struct VoiceDraft: Decodable, Equatable {
+    let draftId: String
+    var status: String          // "pending" | "needs_clarification"
+    var transcript: String
+    var question: String?
+    var entries: [EntryPreview]
+}
+/// A LogEntry before it is saved.
+struct EntryPreview: Decodable, Equatable {
+    var logDate: String
+    var category: FoodCategory
+    var kind: String
+    var mealId: String?
+    var displayName: String
+    var portionFraction: Double?
+    var grams: Double?
+    var kcal, protein, carbs, fat: Double
+    var fibre: Double?
+    var items: [PreviewItem]
+}
+struct PreviewItem: Decodable, Equatable { var ingredientId: String; var grams, kcal, protein, carbs, fat: Double; var fibre: Double? }
+/// POST /voice/drafts/:id/confirm (idempotent).
+struct VoiceConfirmation: Decodable, Equatable { let draftId: String; var status: String; var entries: [LogEntry] }
+
+/// A picked ingredient and its raw grams as typed.
+struct FoodIngredientLine: Identifiable, Equatable {
+    let id = UUID()
+    var ingredient: Ingredient
+    var grams = ""
+    var amount: Double? { Food.decimal(grams).flatMap { $0 > 0 ? $0 : nil } }
+}
+
+extension [FoodIngredientLine] {
+    /// The body items; nil while any grams field isn't a number above 0.
+    var items: [GramsItem]? {
+        let items = compactMap { line in line.amount.map { GramsItem(ingredientId: line.ingredient.id, grams: $0) } }
+        return items.count == count ? items : nil
+    }
+    var grams: Double { reduce(0) { $0 + ($1.amount ?? 0) } }
+    /// Like the server: per-100 g value × grams / 100, summed; a nutrient is nil only when no line knows it (fibre).
+    var totals: NutrientTotals {
+        func sum(_ value: (Ingredient) -> Double?) -> Double? {
+            let known = compactMap { line in value(line.ingredient).map { $0 * (line.amount ?? 0) / 100 } }
+            return known.isEmpty ? nil : known.reduce(0, +)
+        }
+        return NutrientTotals(kcal: sum { $0.kcal }, protein: sum { $0.protein }, carbs: sum { $0.carbs }, fat: sum { $0.fat }, fibre: sum { $0.fibre })
+    }
+}
+
 /// PATCH /log/entries/:id: only the set fields are sent.
 struct EntryChange: Encodable, Equatable {
     var date: String?

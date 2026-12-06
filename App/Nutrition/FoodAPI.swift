@@ -56,14 +56,42 @@ enum FoodAPI {
     static func meals(matching q: String = "") async throws -> [Meal] { try await send("GET", "meals", query: q.isEmpty ? [:] : ["q": q]) }
     static func meal(_ id: String) async throws -> MealDetail { try await send("GET", "meals/\(id)") }
     static func archiveMeal(_ id: String) async throws -> Meal { try await send("DELETE", "meals/\(id)") }
+    static func createMeal(_ input: MealInput) async throws -> MealDetail { try await send("POST", "meals", body: input) }
+    static func updateMeal(_ id: String, _ input: MealInput) async throws -> MealDetail { try await send("PUT", "meals/\(id)", body: input) }
 
     // Log
     static func logMeal(date: String, category: FoodCategory, mealId: String, portion: FoodPortion) async throws -> LogEntry {
         struct Body: Encodable { let date: String; let category: FoodCategory; let mealId: String; let portion: FoodPortion }
         return try await send("POST", "log/entries", body: Body(date: date, category: category, mealId: mealId, portion: portion))
     }
+    /// name nil = the server joins the ingredient names.
+    static func logItems(date: String, category: FoodCategory, items: [GramsItem], name: String?) async throws -> LogEntry {
+        struct Body: Encodable { let date: String; let category: FoodCategory; let items: [GramsItem]; let name: String? }
+        return try await send("POST", "log/entries", body: Body(date: date, category: category, items: items, name: name))
+    }
     static func updateEntry(_ id: String, _ change: EntryChange) async throws -> LogEntry {
         try await send("PATCH", "log/entries/\(id)", body: change)
+    }
+
+    // Label scans: a JPEG already resized to ≤ 2048 px and ≤ 4 MiB.
+    static func scanLabel(jpeg: Data) async throws -> LabelScan {
+        try await send("POST", "label-scans", raw: (jpeg, "image/jpeg"), timeout: 60)
+    }
+
+    // Voice: slow (3–25 s), so long timeouts. Nothing is logged until confirm.
+    /// 16-bit PCM, 16 kHz, mono WAV.
+    static func parseVoice(wav: Data, date: String) async throws -> VoiceDraft {
+        try await send("POST", "voice/parse", query: ["date": date], raw: (wav, "audio/wav"), timeout: 90)
+    }
+    static func parseVoice(transcript: String, date: String) async throws -> VoiceDraft {
+        struct Body: Encodable { let transcript: String; let date: String }
+        return try await send("POST", "voice/parse", body: Body(transcript: transcript, date: date), timeout: 90)
+    }
+    static func replyVoice(_ draftId: String, answer: String) async throws -> VoiceDraft {
+        try await send("POST", "voice/drafts/\(draftId)/reply", body: ["answer": answer], timeout: 90)
+    }
+    static func confirmVoice(_ draftId: String) async throws -> VoiceConfirmation {
+        try await send("POST", "voice/drafts/\(draftId)/confirm", timeout: 60)
     }
 
     #if AIR_DIAGNOSTICS
@@ -80,7 +108,7 @@ enum FoodAPI {
     private struct Ignored: Decodable {}
 
     private static func send<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:], body: Encodable? = nil,
-                                           auth: Bool = true, timeout: TimeInterval = 20) async throws -> T {
+                                           raw: (data: Data, type: String)? = nil, auth: Bool = true, timeout: TimeInterval = 20) async throws -> T {
         var url = base.appendingPathComponent(path)
         if !query.isEmpty { url.append(queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) }) }
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -88,6 +116,10 @@ enum FoodAPI {
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
+        }
+        if let raw {
+            request.setValue(raw.type, forHTTPHeaderField: "Content-Type")
+            request.httpBody = raw.data
         }
         if auth {
             guard let token = FoodToken.load() else { throw APIError.unauthorized("not logged in") }

@@ -14,7 +14,7 @@ enum FoodAddAction: String, Identifiable, CaseIterable {
     }
     var subtitle: String {
         switch self {
-        case .speak: "Say what you ate"
+        case .speak: "Or just hold +"
         case .savedMeal: "Log a meal or ingredients"
         case .newIngredient: "Type in the values"
         case .scanLabel: "Photo of a nutrition label"
@@ -44,19 +44,7 @@ struct FoodAddMenu: View {
             Label("Add food", systemImage: "plus")
         }
         .menuOrder(.fixed)
-    }
-}
-
-/// Stand-in until the action's own page exists.
-struct FoodAddPlaceholder: View {
-    @Environment(\.dismiss) private var dismiss
-    let action: FoodAddAction
-    var body: some View {
-        NavigationStack {
-            ContentUnavailableView(action.title, systemImage: action.symbol, description: Text("Not built yet."))
-                .screenBackground()
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-        }
-        .presentationDetents([.medium])
+        // ponytail: hold + opens voice; untested on a device whether the toolbar Menu lets the long press through.
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in pick(.speak) })
     }
 }

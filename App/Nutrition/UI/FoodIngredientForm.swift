@@ -3,6 +3,7 @@ import SwiftUI
 /// New or edit ingredient (per 100 g). Calls saved after a successful save or archive.
 struct FoodIngredientForm: View {
     let original: Ingredient?
+    var scan: LabelScan? = nil   // from FoodLabelScan: prefills a new ingredient and sends labelScanId
     var saved: (Ingredient) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
@@ -35,9 +36,20 @@ struct FoodIngredientForm: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let scan {
+                    Section {
+                        Text(scan.basis == "derivedFromServing" ? "Converted from per serving to per 100 g." : "Values per 100 g, as printed.")
+                            .foregroundStyle(Tone.ink2)
+                        ForEach(scan.warnings ?? [], id: \.self) {
+                            Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
+                        }
+                    } header: { Text("Read from your photo").textCase(nil) }
+                    .listRowBackground(Tone.surface)
+                }
+
                 Section {
-                    text("Name", $name, placeholder: "Required")
-                    text("Brand", $brand)
+                    text("Name", $name, placeholder: "Required", check: doubtful(scan?.ingredient.name, scan?.confidence.name))
+                    text("Brand", $brand, check: doubtful(scan?.ingredient.brand, scan?.confidence.brand))
                     text("Generic name", $generic, placeholder: "e.g. paneer").textInputAutocapitalization(.never)
                     if let genericName {
                         Toggle(isOn: $isDefault) {
@@ -50,12 +62,14 @@ struct FoodIngredientForm: View {
                 .listRowBackground(Tone.surface)
 
                 Section {
-                    field("Calories", "kcal", $kcal)
-                    field("Protein", "g", $protein)
-                    field("Carbs", "g", $carbs)
-                    field("Fat", "g", $fat)
-                    field("Fibre", "g", $fibre, placeholder: "Unknown")
-                } header: { Text("Per 100 g").textCase(nil) }
+                    field("Calories", "kcal", $kcal, read: scan.map { ($0.ingredient.kcal, $0.confidence.kcal) })
+                    field("Protein", "g", $protein, read: scan.map { ($0.ingredient.protein, $0.confidence.protein) })
+                    field("Carbs", "g", $carbs, read: scan.map { ($0.ingredient.carbs, $0.confidence.carbs) })
+                    field("Fat", "g", $fat, read: scan.map { ($0.ingredient.fat, $0.confidence.fat) })
+                    field("Fibre", "g", $fibre, placeholder: "Unknown", read: scan.map { ($0.ingredient.fibre, $0.confidence.fibre) })
+                } header: { Text("Per 100 g").textCase(nil) } footer: {
+                    if scan != nil { Text("Fields marked Check are ones the label didn’t make clear. Nothing is guessed: empty means not found.") }
+                }
                 .listRowBackground(Tone.surface)
 
                 if let error {
@@ -70,7 +84,7 @@ struct FoodIngredientForm: View {
                 }
             }
             .surfaceRows()
-            .navigationTitle(editing == nil ? "New ingredient" : "Ingredient")
+            .navigationTitle(scan != nil ? "Review label" : editing == nil ? "New ingredient" : "Ingredient")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -81,7 +95,13 @@ struct FoodIngredientForm: View {
             .confirmationDialog("Archive this ingredient?", isPresented: $confirmingArchive, titleVisibility: .visible) {
                 Button("Archive", role: .destructive) { Task { await archive() } }
             } message: { Text("It leaves search. Meals using it keep working.") }
-            .onAppear { if let original { fill(original) } }
+            .onAppear {
+                if let original { fill(original) }
+                else if let v = scan?.ingredient, name.isEmpty, kcal.isEmpty {
+                    name = v.name ?? ""; brand = v.brand ?? ""
+                    kcal = text(v.kcal); protein = text(v.protein); carbs = text(v.carbs); fat = text(v.fat); fibre = text(v.fibre)
+                }
+            }
             #if AIR_DIAGNOSTICS
             // --food-edit-first: edit mode on the first ingredient, for simulator screenshots.
             .task {
@@ -93,18 +113,30 @@ struct FoodIngredientForm: View {
         }
     }
 
-    private func text(_ label: String, _ text: Binding<String>, placeholder: String = "Optional") -> some View {
-        LabeledContent(label) { TextField(placeholder, text: text).multilineTextAlignment(.trailing) }
+    private func text(_ label: String, _ text: Binding<String>, placeholder: String = "Optional", check: Bool = false) -> some View {
+        LabeledContent { TextField(placeholder, text: text).multilineTextAlignment(.trailing) } label: { title(label, check: check) }
     }
 
-    private func field(_ label: String, _ unit: String, _ text: Binding<String>, placeholder: String = "0") -> some View {
-        LabeledContent(label) {
+    /// read: the scanned value and its confidence, to mark unclear values and say "Not found" for missing ones.
+    private func field(_ label: String, _ unit: String, _ text: Binding<String>, placeholder: String = "0",
+                       read: (value: Double?, confidence: Double?)? = nil) -> some View {
+        LabeledContent {
             HStack(spacing: 6) {
-                TextField(placeholder, text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit()
+                TextField(read.map { $0.value == nil } == true ? "Not found" : placeholder, text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit()
                 Text(unit).foregroundStyle(Tone.ink2).frame(width: 40, alignment: .leading)
             }
+        } label: { title(label, check: doubtful(read?.value, read?.confidence)) }
+    }
+
+    private func title(_ label: String, check: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+            if check { Text("Check").font(.caption.weight(.semibold)).foregroundStyle(Tone.signal) }
         }
     }
+
+    /// A scanned value the model wasn't sure of (confidence < 0.8).
+    private func doubtful<T>(_ value: T?, _ confidence: Double?) -> Bool { value != nil && (confidence ?? 0) < 0.8 }
 
     private func trimmed(_ s: String) -> String? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t
@@ -131,6 +163,7 @@ struct FoodIngredientForm: View {
                 if wantsDefault && !result.isDefault { result = try await FoodAPI.makeDefault(editing.id) }
             } else {
                 input.isDefault = wantsDefault
+                input.labelScanId = scan?.scanId
                 result = try await FoodAPI.createIngredient(input)
             }
             saved(result); dismiss()

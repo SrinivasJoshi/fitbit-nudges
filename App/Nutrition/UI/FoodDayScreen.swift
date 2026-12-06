@@ -37,7 +37,7 @@ private struct FoodDayView: View {
                         ContentUnavailableView {
                             Label(state.isToday ? "Nothing logged today" : "Nothing logged", systemImage: "fork.knife")
                         } description: {
-                            Text("Tap + to add what you ate.")
+                            Text("Hold + and say it like you would to a friend: “poha for breakfast, one plate”.")
                         }
                         .listRowBackground(Color.clear)
                     } else {
@@ -78,7 +78,8 @@ private struct FoodDayView: View {
                 switch action {
                 case .savedMeal: FoodAddEntry(date: state.date)
                 case .newIngredient: FoodIngredientForm(original: nil)
-                default: FoodAddPlaceholder(action: action)
+                case .scanLabel: FoodLabelScan(source: .camera)
+                case .speak: FoodVoiceScreen(date: state.date)
                 }
             }
             .sheet(item: $editing, onDismiss: reload) { FoodEditEntry(entry: $0) }
@@ -97,6 +98,8 @@ private struct FoodDayView: View {
         case "settings": showingSettings = true
         case "add-entry": adding = .savedMeal
         case "new-ingredient": adding = .newIngredient
+        case "scan-label": adding = .scanLabel
+        case "voice": adding = .speak
         case "edit-entry": editing = all.first { $0.kind == "meal" } ?? all.first
         case "edit-entry-items": editing = all.first { $0.kind != "meal" }
         default: break

@@ -7,6 +7,7 @@ struct FoodIngredientsList: View {
     @State private var error: String?
     @State private var editing: Ingredient?
     @State private var adding = false
+    @State private var scanning: FoodScanSource?
 
     var body: some View {
         List {
@@ -59,6 +60,8 @@ struct FoodIngredientsList: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button("Scan label", systemImage: "camera.viewfinder") { scanning = .camera }
+                    Button("Choose from Photos", systemImage: "photo") { scanning = .photos }
                     Button("Enter manually", systemImage: "square.and.pencil") { adding = true }
                 } label: {
                     Label("Add ingredient", systemImage: "plus")
@@ -67,6 +70,7 @@ struct FoodIngredientsList: View {
         }
         .sheet(item: $editing, onDismiss: reload) { FoodIngredientForm(original: $0) }
         .sheet(isPresented: $adding, onDismiss: reload) { FoodIngredientForm(original: nil) }
+        .sheet(item: $scanning, onDismiss: reload) { FoodLabelScan(source: $0) }
         #if AIR_DIAGNOSTICS
         .onChange(of: items) {
             switch FoodAPI.debugOpen {

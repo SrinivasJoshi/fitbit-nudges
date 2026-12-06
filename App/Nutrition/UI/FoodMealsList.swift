@@ -6,6 +6,7 @@ struct FoodMealsList: View {
     @State private var meals: [Meal]?
     @State private var error: String?
     @State private var autoOpen: Meal?
+    @State private var creating = false
 
     var body: some View {
         List {
@@ -46,13 +47,25 @@ struct FoodMealsList: View {
         .searchable(text: $query, prompt: "Search meals")
         .refreshable { await load() }
         .task(id: query) { await load() }
-        .navigationDestination(for: Meal.self) { MealDetailScreen(meal: $0) }
+        .navigationDestination(for: Meal.self) { MealDetailScreen(meal: $0, changed: reload) }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("New meal", systemImage: "plus") { creating = true } }
+        }
+        .sheet(isPresented: $creating) { FoodMealBuilder(original: nil, saved: reload) }
         #if AIR_DIAGNOSTICS
-        // --food-open meal-detail: push the first meal without a tap.
-        .onChange(of: meals) { if FoodAPI.debugOpen == "meal-detail", autoOpen == nil { autoOpen = meals?.first } }
-        .navigationDestination(item: $autoOpen) { MealDetailScreen(meal: $0) }
+        // --food-open meal-detail | meal-edit | meal-new: push the first meal (and edit it) or open the builder without a tap.
+        .onChange(of: meals) {
+            switch FoodAPI.debugOpen {
+            case "meal-detail", "meal-edit": if autoOpen == nil { autoOpen = meals?.first }
+            case "meal-new": if !creating { creating = true }
+            default: break
+            }
+        }
+        .navigationDestination(item: $autoOpen) { MealDetailScreen(meal: $0, changed: reload) }
         #endif
     }
+
+    private func reload() { Task { await load() } }
 
     private func load() async {
         do { meals = try await FoodAPI.meals(matching: query); error = nil } catch { show(error) }
@@ -108,11 +121,14 @@ private struct MealRow: View {
     }
 }
 
-/// Read-only: ingredients with grams, recipe totals and per 100 g.
+/// Ingredients with grams, recipe totals and per 100 g; Edit opens the builder. Pops once the meal is archived.
 private struct MealDetailScreen: View {
     let meal: Meal
+    let changed: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var detail: MealDetail?
     @State private var error: String?
+    @State private var editing = false
 
     var body: some View {
         List {
@@ -148,14 +164,24 @@ private struct MealDetailScreen: View {
             }
         }
         .surfaceRows()
-        .navigationTitle(meal.name)
+        .navigationTitle(detail?.name ?? meal.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true }.disabled(detail == nil) } }
+        .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) { FoodMealBuilder(original: detail, saved: changed) }
         .refreshable { await load() }
-        .task { await load() }
+        .task {
+            await load()
+            #if AIR_DIAGNOSTICS
+            editing = FoodAPI.debugOpen == "meal-edit"
+            #endif
+        }
     }
 
     private func load() async {
-        do { detail = try await FoodAPI.meal(meal.id); error = nil }
+        do {
+            detail = try await FoodAPI.meal(meal.id); error = nil
+            if detail?.archivedAt != nil { dismiss() }
+        }
         catch { if let text = APIError.message(for: error) { self.error = text } }
     }
 

@@ -64,6 +64,35 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) { if !ok { failures +=
         let portion = json(EntryChange(portion: .fraction(0.5)))["portion"] as? [String: Double]
         check(portion == ["fraction": 0.5], "portion as {fraction} \(String(describing: portion))")
 
+        // Label scan: nulls stay nulls (never guessed), warnings shown.
+        let scan = try! JSONDecoder().decode(LabelScan.self, from: Data("""
+        {"scanId":"s","basis":"per100g","ingredient":{"name":null,"brand":"Saffola","kcal":389,"protein":12.4,"carbs":66,"fat":7.6,"fibre":null},
+         "sugar":1.2,"saturatedFat":null,"confidence":{"name":null,"brand":0.41,"kcal":0.97,"protein":0.95,"carbs":0.93,"fat":0.96,"fibre":null},
+         "warnings":["carbs may include fibre"]}
+        """.utf8))
+        check(scan.ingredient.name == nil && scan.ingredient.fibre == nil && scan.confidence.brand == 0.41 && scan.warnings?.count == 1, "label scan")
+
+        // Voice draft as the local backend answers it (preview entries have no id, mealId may be missing).
+        let draft = try! JSONDecoder().decode(VoiceDraft.self, from: Data("""
+        {"draftId":"d","status":"pending","transcript":"100 grams of paneer for lunch","question":null,
+         "entries":[{"logDate":"2026-12-06","category":"lunch","kind":"ingredients","displayName":"Paneer","grams":100,
+           "kcal":175,"protein":31,"carbs":4.5,"fat":5,"fibre":null,
+           "items":[{"ingredientId":"g","grams":100,"kcal":175,"protein":31,"carbs":4.5,"fat":5,"fibre":null}]}]}
+        """.utf8))
+        check(draft.entries.first?.category == .lunch && draft.entries.first?.mealId == nil && draft.entries.first?.items.count == 1, "voice draft")
+
+        // Meal body: notes left out when nil, items as {ingredientId, grams}.
+        let mealBody = json(MealInput(name: "Dal", notes: nil, items: [GramsItem(ingredientId: "g", grams: 120)]))
+        check(mealBody["notes"] == nil && (mealBody["items"] as? [[String: Any]])?.first?["grams"] as? Double == 120, "meal body \(mealBody)")
+
+        // Meal builder / ingredients mode: grams gate Save; totals are per-100 g × grams / 100; fibre stays unknown.
+        let paneer = Ingredient(id: "p", name: "Paneer", brand: nil, genericName: nil, isDefault: false, kcal: 200, protein: 20,
+                                carbs: 4, fat: 10, fibre: nil, source: "manual", labelScanId: nil, archivedAt: nil, createdAt: 0, updatedAt: 0)
+        check([FoodIngredientLine(ingredient: paneer, grams: "")].items == nil && [FoodIngredientLine(ingredient: paneer, grams: "0")].items == nil, "no grams, no save")
+        let lines = [FoodIngredientLine(ingredient: paneer, grams: "150"), FoodIngredientLine(ingredient: paneer, grams: "50,5")]
+        check(lines.items == [GramsItem(ingredientId: "p", grams: 150), GramsItem(ingredientId: "p", grams: 50.5)], "items \(String(describing: lines.items))")
+        check(lines.totals.kcal == 401 && lines.totals.fibre == nil && lines.grams == 200.5, "totals \(lines.totals)")
+
         // Form numbers: comma decimals, no negatives; editable text keeps decimals and has no grouping.
         check(Food.decimal(" 12,5 ") == 12.5 && Food.decimal("-1") == nil && Food.decimal("") == nil && Food.decimal("abc") == nil, "decimal parsing")
         check(Food.editable(2000) == "2000" && Food.editable(30.25) == "30.25", "editable \(Food.editable(2000)) \(Food.editable(30.25))")
