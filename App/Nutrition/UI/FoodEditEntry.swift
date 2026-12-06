@@ -71,7 +71,7 @@ struct FoodEditEntry: View {
                 } header: {
                     Text(entry.grams.map { "This entry · \(Food.number($0 * scale)) g" } ?? "This entry")
                 } footer: {
-                    Text(isMeal ? "Portions rescale from what you logged. Later recipe edits never change this entry."
+                    FoodHint(isMeal ? "Portions rescale from what you logged. Later recipe edits never change this entry."
                                 : "To change amounts, delete this entry and add it again.")
                 }
                 .textCase(nil)

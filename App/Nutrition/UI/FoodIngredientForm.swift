@@ -71,7 +71,7 @@ struct FoodIngredientForm: View {
                     field("Fat", "g", $fat, read: scan.map { ($0.ingredient.fat, $0.confidence.fat) })
                     field("Fibre", "g", $fibre, placeholder: "Unknown", read: scan.map { ($0.ingredient.fibre, $0.confidence.fibre) })
                 } header: { Text("Per 100 g").textCase(nil) } footer: {
-                    if scan != nil { Text("Fields marked Check are ones the label didn’t make clear. Nothing is guessed: empty means not found.") }
+                    if scan != nil { FoodHint("Fields marked Check are ones the label didn’t make clear. Nothing is guessed: empty means not found.") }
                 }
                 .listRowBackground(Tone.surface)
 
@@ -82,7 +82,7 @@ struct FoodIngredientForm: View {
                 if editing != nil {
                     Section {
                         Button("Archive ingredient", role: .destructive) { confirmingArchive = true }.disabled(busy)
-                    } footer: { Text("Meals using it keep working. Past logs never change.") }
+                    } footer: { FoodHint("Meals using it keep working. Past logs never change.") }
                     .listRowBackground(Tone.surface)
                 }
             }

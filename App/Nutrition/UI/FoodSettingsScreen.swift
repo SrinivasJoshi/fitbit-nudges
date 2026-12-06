@@ -46,7 +46,7 @@ struct FoodSettingsScreen: View {
                     Toggle("Track fibre target", isOn: $tracksFibre)
                     if tracksFibre { field("Fibre", unit: "g", text: $fibre) }
                 } header: { Text("Daily targets").textCase(nil) } footer: {
-                    Text("Changes apply from today. Past days keep the targets they had.")
+                    FoodHint("Changes apply from today. Past days keep the targets they had.")
                 }
                 .listRowBackground(Tone.surface)
                 .disabled(loading)
@@ -60,7 +60,7 @@ struct FoodSettingsScreen: View {
                             }
                         }
                 } header: { Text("Account").textCase(nil) } footer: {
-                    Text("Logging in on another device signs this iPhone out.")
+                    FoodHint("Logging in on another device signs this iPhone out.")
                 }
                 .listRowBackground(Tone.surface)
 

@@ -75,11 +75,9 @@ private struct FoodDayView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Spacer()
-                    FoodAddMenu(hold: hold, pick: { adding = $0 }) { handoff = $0; adding = .speak }
-                }
             }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .floatingButtons { FoodAddMenu(hold: hold, pick: { adding = $0 }) { handoff = $0; adding = .speak } }
             .overlay(alignment: .bottom) { if let since = hold.since { FoodHoldOverlay(hold: hold, since: since) } }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showingSettings, onDismiss: reload) { FoodSettingsScreen(session: session) }
@@ -87,7 +85,8 @@ private struct FoodDayView: View {
                 switch action {
                 case .savedMeal: FoodAddEntry(date: state.date)
                 case .newIngredient: FoodIngredientForm(original: nil)
-                case .scanLabel: FoodLabelScan(source: .camera)
+                case .labelCamera: FoodLabelScan(source: .camera)
+                case .labelPhotos: FoodLabelScan(source: .photos)
                 case .speak: FoodVoiceScreen(date: state.date, handoff: handoff)
                 }
             }
@@ -108,7 +107,7 @@ private struct FoodDayView: View {
         case "settings": showingSettings = true
         case "add-entry": adding = .savedMeal
         case "new-ingredient": adding = .newIngredient
-        case "scan-label": adding = .scanLabel
+        case "scan-label": adding = .labelCamera
         case "voice": adding = .speak
         #if AIR_DIAGNOSTICS
         case "voice-hold": hold.preview()

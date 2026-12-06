@@ -71,7 +71,7 @@ struct FoodVoiceScreen: View {
             Section {
                 if let heard { quote(heard) }
                 HStack(spacing: 12) { ProgressView(); Text("Working out what you ate…").foregroundStyle(Tone.ink) }
-            } footer: { Text("Usually a few seconds.") }
+            } footer: { FoodHint("Usually a few seconds.") }
         case .draft(let d):
             draftContent(d)
         case .failed(let message):
@@ -132,7 +132,7 @@ struct FoodVoiceScreen: View {
                         .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-        } footer: { Text("Use the keyboard’s mic to answer by voice.") }
+        } footer: { FoodHint("Use the keyboard’s mic to answer by voice.") }
         if let error {
             Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal) }
         }

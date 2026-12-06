@@ -74,13 +74,12 @@ struct NudgesScreen: View {
             .navigationTitle("Air Nudges")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .bottomBar) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
-                    Spacer()
-                    Button("Add", systemImage: "plus") { adding = true }
-                        .fontWeight(.semibold)
                 }
             }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .floatingButtons { Button { adding = true } label: { FloatingIcon(symbol: "plus") }.accessibilityLabel("Add nudge") }
             .sheet(isPresented: $adding) { NudgeEditor(original: nil) }
             .sheet(item: $editing) { NudgeEditor(original: $0) }
             .sheet(isPresented: $showingSettings) { SettingsScreen() }

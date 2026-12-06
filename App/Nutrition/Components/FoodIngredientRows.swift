@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// Rows of ingredients with editable grams, then a search field that adds more. Put it inside a List section.
+/// Rows of ingredients with editable grams, then (unless showsSearch is false) a search field that adds more. Put it inside a List section.
 struct FoodIngredientRows: View {
     @Binding var lines: [FoodIngredientLine]
-    @State private var query = ""
-    @State private var results: [Ingredient] = []
-    @State private var error: String?
+    var showsSearch = true
 
     var body: some View {
         ForEach($lines) { $line in
@@ -21,6 +19,24 @@ struct FoodIngredientRows: View {
             }
         }
         .onDelete { lines.remove(atOffsets: $0) }
+        if showsSearch { FoodIngredientSearch(lines: $lines) }
+    }
+
+    /// "Milky Mist · 205 kcal" for the typed grams, or per 100 g until grams are typed.
+    private func detail(_ line: FoodIngredientLine) -> String {
+        let kcal = line.amount.map { "\(Food.number(line.ingredient.kcal * $0 / 100)) kcal" } ?? "\(Food.number(line.ingredient.kcal)) kcal/100g"
+        return [line.ingredient.brand, kcal].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// A search field and its matches; tapping one appends it to lines. Put it inside a List section.
+struct FoodIngredientSearch: View {
+    @Binding var lines: [FoodIngredientLine]
+    @State private var query = ""
+    @State private var results: [Ingredient] = []
+    @State private var error: String?
+
+    var body: some View {
         Label {
             TextField("Add an ingredient", text: $query).autocorrectionDisabled()
         } icon: { Image(systemName: "plus.circle.fill").foregroundStyle(Tone.moss) }
@@ -44,12 +60,6 @@ struct FoodIngredientRows: View {
             }
         }
         if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal) }
-    }
-
-    /// "Milky Mist · 205 kcal" for the typed grams, or per 100 g until grams are typed.
-    private func detail(_ line: FoodIngredientLine) -> String {
-        let kcal = line.amount.map { "\(Food.number(line.ingredient.kcal * $0 / 100)) kcal" } ?? "\(Food.number(line.ingredient.kcal)) kcal/100g"
-        return [line.ingredient.brand, kcal].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func search() async {

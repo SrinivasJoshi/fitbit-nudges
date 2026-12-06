@@ -48,9 +48,7 @@ struct FoodMealsList: View {
         .refreshable { await load() }
         .task(id: query) { await load() }
         .navigationDestination(for: Meal.self) { MealDetailScreen(meal: $0, changed: reload) }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { Button("New meal", systemImage: "plus") { creating = true } }
-        }
+        .floatingButtons { PillButton(title: "New meal", symbol: "plus", prominent: true) { creating = true } }
         .sheet(isPresented: $creating) { FoodMealBuilder(original: nil, saved: reload) }
         #if AIR_DIAGNOSTICS
         // --food-open meal-detail | meal-edit | meal-new: push the first meal (and edit it) or open the builder without a tap.

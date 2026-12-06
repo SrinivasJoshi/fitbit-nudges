@@ -30,7 +30,7 @@ struct FoodLabelScan: View {
             NavigationStack {
                 List { status.frame(maxWidth: .infinity, minHeight: 420).listRowBackground(Color.clear) }
                     .surfaceRows()
-                    .navigationTitle("Scan label")
+                    .navigationTitle("Label photo")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { job?.cancel(); dismiss() } } }
             }
@@ -54,13 +54,13 @@ struct FoodLabelScan: View {
             } description: { Text("Finding values per 100 g") }
         } else if unreadable || error != nil {
             ContentUnavailableView {
-                Label(unreadable ? "Couldn’t read that label" : "Couldn’t scan the label", systemImage: "exclamationmark.triangle")
+                Label(unreadable ? "Couldn’t read that label" : "Couldn’t read the label", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(unreadable ? "Too blurry or cut off." : error ?? "")
             } actions: { actions(retry: !unreadable && jpeg != nil) }
         } else {
             ContentUnavailableView {
-                Label("Scan a nutrition label", systemImage: "camera.viewfinder")
+                Label("Add a label photo", systemImage: "camera")
             } description: {
                 Text("Photograph the table with the values per 100 g.")
             } actions: { actions(retry: false) }
@@ -71,7 +71,7 @@ struct FoodLabelScan: View {
         VStack(spacing: 10) {
             if retry { PillButton(title: "Retry", symbol: "arrow.clockwise", prominent: true) { upload() } }
             if hasCamera { PillButton(title: jpeg == nil ? "Take photo" : "Retake", symbol: "camera") { camera = true } }
-            PillButton(title: "Choose from Photos", symbol: "photo") { library = true }
+            PillButton(title: "Upload from Photos", symbol: "photo") { library = true }
             PillButton(title: "Enter manually", symbol: "square.and.pencil") { manual = true }
         }
     }

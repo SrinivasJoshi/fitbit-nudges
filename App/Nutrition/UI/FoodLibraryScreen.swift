@@ -20,6 +20,7 @@ struct FoodLibraryScreen: View {
             }
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Picker("Show", selection: $section) {

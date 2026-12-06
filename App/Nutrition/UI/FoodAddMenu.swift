@@ -2,14 +2,15 @@ import SwiftUI
 
 /// What the + on Today can start. Each case gets its page as it is built.
 enum FoodAddAction: String, Identifiable, CaseIterable {
-    case speak, savedMeal, newIngredient, scanLabel
+    case speak, savedMeal, newIngredient, labelCamera, labelPhotos
     var id: String { rawValue }
     var title: String {
         switch self {
         case .speak: "Speak"
         case .savedMeal: "Add saved meal"
         case .newIngredient: "Add new ingredient"
-        case .scanLabel: "Scan new label"
+        case .labelCamera: "Take label photo"
+        case .labelPhotos: "Upload label photo"
         }
     }
 }
@@ -24,8 +25,7 @@ struct FoodAddMenu: View {
 
     var body: some View {
         // A toolbar Menu can't host the hold gesture, so the menu is a dialog opened on tap.
-        Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(Tone.moss)
-            .frame(width: 44, height: 44).contentShape(Rectangle())
+        FloatingIcon(symbol: "plus")
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($pressing) { _, state, _ in state = true }
                 .onChanged { hold.press(); hold.drag = $0.translation }
@@ -45,5 +45,32 @@ struct FoodAddMenu: View {
             .accessibilityLabel("Add food")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { showing = true }
+    }
+}
+
+/// The round moss button that floats bottom right, above the tab bar.
+struct FloatingIcon: View {
+    let symbol: String
+    var body: some View {
+        Image(systemName: symbol).font(.title2.weight(.semibold)).foregroundStyle(Tone.onMoss)
+            .frame(width: 56, height: 56).background(Tone.moss, in: Circle()).contentShape(Circle())
+    }
+}
+
+/// Small centred help text under a section.
+struct FoodHint: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(Tone.ink3).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+    }
+}
+
+extension View {
+    /// Buttons pinned to the bottom of a tab, above the tab bar; content scrolls clear of them.
+    func floatingButtons<Content: View>(alignment: HorizontalAlignment = .trailing, @ViewBuilder _ content: () -> Content) -> some View {
+        safeAreaInset(edge: .bottom, alignment: alignment) {
+            HStack(spacing: 12) { content() }.padding(.horizontal, 20).padding(.bottom, 12)
+        }
     }
 }

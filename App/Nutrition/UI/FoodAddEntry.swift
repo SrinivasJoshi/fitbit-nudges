@@ -48,6 +48,7 @@ struct FoodAddEntry: View {
                 }
             }
             .surfaceRows()
+            .contentMargins(.top, 16, for: .scrollContent)
             .navigationTitle("Add food")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -65,8 +66,8 @@ struct FoodAddEntry: View {
     }
 
     @ViewBuilder private var ingredients: some View {
-        Section { FoodIngredientRows(lines: $lines) }.listRowBackground(Tone.surface)
         if !lines.isEmpty {
+            Section { FoodIngredientRows(lines: $lines, showsSearch: false) }.listRowBackground(Tone.surface)
             Section("Total · \(lines.count) \(lines.count == 1 ? "item" : "items") · \(Food.number(lines.grams)) g") {
                 FoodNutrientsRow(totals: lines.totals)
             }
@@ -75,8 +76,9 @@ struct FoodAddEntry: View {
         }
         Section {
             TextField("Entry name", text: $name)
-        } header: { Text("Name (optional)").textCase(nil) } footer: { Text("Left blank, it’s named from the items.") }
+        } header: { Text("Name (optional)").textCase(nil) } footer: { FoodHint("Left blank, it’s named from the items.") }
         .listRowBackground(Tone.surface)
+        Section { FoodIngredientSearch(lines: $lines) }.listRowBackground(Tone.surface)
     }
 
     @ViewBuilder private var meal: some View {

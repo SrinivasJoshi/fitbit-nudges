@@ -8,6 +8,7 @@ struct FoodIngredientsList: View {
     @State private var editing: Ingredient?
     @State private var adding = false
     @State private var scanning: FoodScanSource?
+    @State private var choosingPhoto = false
 
     var body: some View {
         List {
@@ -20,7 +21,7 @@ struct FoodIngredientsList: View {
                     ContentUnavailableView {
                         Label(query.isEmpty ? "No ingredients yet" : "No matches", systemImage: "carrot")
                     } description: {
-                        Text(query.isEmpty ? "Tap + to add one." : "Try another name or brand.")
+                        Text(query.isEmpty ? "Add one from a label photo or by hand." : "Try another name or brand.")
                     }
                     .listRowBackground(Color.clear)
                 } else {
@@ -41,7 +42,7 @@ struct FoodIngredientsList: View {
                         }
                         .listRowBackground(Tone.surface)
                     } footer: {
-                        Text("Archived ingredients are hidden from search.")
+                        FoodHint("Archived ingredients are hidden from search.")
                     }
                 }
             } else if let error {
@@ -65,16 +66,13 @@ struct FoodIngredientsList: View {
             guard !Task.isCancelled else { return }
             await load()
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Scan label", systemImage: "camera.viewfinder") { scanning = .camera }
-                    Button("Choose from Photos", systemImage: "photo") { scanning = .photos }
-                    Button("Enter manually", systemImage: "square.and.pencil") { adding = true }
-                } label: {
-                    Label("Add ingredient", systemImage: "plus")
-                }
-            }
+        .floatingButtons(alignment: .center) {
+            PillButton(title: "Label photo", symbol: "camera", prominent: true) { choosingPhoto = true }
+            PillButton(title: "Enter manually", symbol: "square.and.pencil", prominent: true) { adding = true }
+        }
+        .confirmationDialog("Label photo", isPresented: $choosingPhoto) {
+            Button("Take photo") { scanning = .camera }
+            Button("Upload from Photos") { scanning = .photos }
         }
         .sheet(item: $editing, onDismiss: reload) { FoodIngredientForm(original: $0) }
         .sheet(isPresented: $adding, onDismiss: reload) { FoodIngredientForm(original: nil) }
