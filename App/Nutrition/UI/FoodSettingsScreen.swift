@@ -35,17 +35,14 @@ struct FoodSettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal) }
-                        .listRowBackground(Tone.surface)
-                }
+                ErrorSection(error)
                 Section {
                     ForEach(Self.rows.indices, id: \.self) { i in
                         field(Self.rows[i].0, unit: Self.rows[i].1, text: $fields[i])
                     }
                     Toggle("Track fibre target", isOn: $tracksFibre)
                     if tracksFibre { field("Fibre", unit: "g", text: $fibre) }
-                } header: { Text("Daily targets").textCase(nil) } footer: {
+                } header: { Text("Daily targets") } footer: {
                     FoodHint("Changes apply from today. Past days keep the targets they had.")
                 }
                 .listRowBackground(Tone.surface)
@@ -59,7 +56,7 @@ struct FoodSettingsScreen: View {
                                 Task { try? await FoodAPI.logout(); session.expired() }
                             }
                         }
-                } header: { Text("Account").textCase(nil) } footer: {
+                } header: { Text("Account") } footer: {
                     FoodHint("Logging in on another device signs this iPhone out.")
                 }
                 .listRowBackground(Tone.surface)
@@ -70,15 +67,9 @@ struct FoodSettingsScreen: View {
                 }
                 .listRowBackground(Tone.surface)
             }
-            .surfaceRows()
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button("Save") { Task { await save() } }.disabled(!changed) }
-                }
-            }
+            // Cancel, not Done: closing without Save drops edited targets.
+            .sheetChrome("Settings", cancel: { dismiss() },
+                         save: SheetSave(enabled: changed, busy: busy) { Task { await save() } })
             .sheet(isPresented: $showingNudges) { SettingsScreen() }
             .task {
                 await load()
@@ -91,8 +82,9 @@ struct FoodSettingsScreen: View {
 
     private func field(_ title: String, unit: String, text: Binding<String>) -> some View {
         LabeledContent(title) {
-            HStack(spacing: 4) {
+            HStack(spacing: Space.xs) {
                 TextField("0", text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit()
+                    .frame(minHeight: Size.hit)
                 Text(unit).foregroundStyle(Tone.ink2)
             }
         }

@@ -8,14 +8,11 @@ struct FoodIngredientsList: View {
     @State private var editing: Ingredient?
     @State private var adding = false
     @State private var scanning: FoodScanSource?
-    @State private var choosingPhoto = false
+    @State private var choosingAdd = false
 
     var body: some View {
         List {
-            if let error, items != nil {
-                Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal) }
-                    .listRowBackground(Tone.surface)
-            }
+            if items != nil { ErrorSection(error) }
             if let items {
                 if items.isEmpty {
                     ContentUnavailableView {
@@ -29,7 +26,7 @@ struct FoodIngredientsList: View {
                         ForEach(items) { item in
                             Button { editing = item } label: {
                                 FoodMacroRow(protein: item.protein, carbs: item.carbs, fat: item.fat, kcal: item.kcal, unit: "kcal/100g", decimals: 1) {
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: Space.s) {
                                         Text(item.name)
                                         if item.isDefault { Text("Default").font(.caption.weight(.semibold)).foregroundStyle(Tone.moss) }
                                     }
@@ -46,33 +43,24 @@ struct FoodIngredientsList: View {
                     }
                 }
             } else if let error {
-                ContentUnavailableView {
-                    Label("Couldn’t load ingredients", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error)
-                } actions: {
-                    PillButton(title: "Retry", symbol: "arrow.clockwise") { Task { await load() } }
-                }
-                .listRowBackground(Color.clear)
+                LoadFailedRow(title: "Couldn’t load ingredients", error: error) { reload() }
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200).listRowBackground(Color.clear)
+                LoadingRow()
             }
         }
         .surfaceRows()
         .searchable(text: $query, prompt: "Search ingredients")
         .refreshable { await load() }
         .task(id: query) {
-            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+            if !query.isEmpty { try? await Task.sleep(for: Motion.searchDebounce) }
             guard !Task.isCancelled else { return }
             await load()
         }
-        .floatingButtons(alignment: .center) {
-            PillButton(title: "Label photo", symbol: "camera", prominent: true) { choosingPhoto = true }
-            PillButton(title: "Enter manually", symbol: "square.and.pencil", prominent: true) { adding = true }
-        }
-        .confirmationDialog("Label photo", isPresented: $choosingPhoto) {
-            Button("Take photo") { scanning = .camera }
-            Button("Upload from Photos") { scanning = .photos }
+        .floatingButtons { FloatingAddButton(label: "Add ingredient") { choosingAdd = true } }
+        .confirmationDialog("Add ingredient", isPresented: $choosingAdd) {
+            Button("Take label photo") { scanning = .camera }
+            Button("Upload label photo") { scanning = .photos }
+            Button("Enter manually") { adding = true }
         }
         .sheet(item: $editing, onDismiss: reload) { FoodIngredientForm(original: $0) }
         .sheet(isPresented: $adding, onDismiss: reload) { FoodIngredientForm(original: nil) }

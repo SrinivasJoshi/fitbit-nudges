@@ -53,7 +53,18 @@ struct FloatingIcon: View {
     let symbol: String
     var body: some View {
         Image(systemName: symbol).font(.title2.weight(.semibold)).foregroundStyle(Tone.onMoss)
-            .frame(width: 56, height: 56).background(Tone.moss, in: Circle()).contentShape(Circle())
+            .frame(width: Size.fab, height: Size.fab).background(Tone.moss, in: Circle()).contentShape(Circle())
+    }
+}
+
+/// The round + as a plain button: Nudges, Ingredients and Meals. (Today's + also holds to talk: FoodAddMenu.)
+struct FloatingAddButton: View {
+    let label: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { FloatingIcon(symbol: "plus") }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel(label)
     }
 }
 
@@ -70,7 +81,7 @@ extension View {
     /// Buttons pinned to the bottom of a tab, above the tab bar; content scrolls clear of them.
     func floatingButtons<Content: View>(alignment: HorizontalAlignment = .trailing, @ViewBuilder _ content: () -> Content) -> some View {
         safeAreaInset(edge: .bottom, alignment: alignment) {
-            HStack(spacing: 12) { content() }.padding(.horizontal, 20).padding(.bottom, 12)
+            HStack(spacing: Space.l) { content() }.padding(.horizontal, Space.xxl).padding(.bottom, Space.l)
         }
     }
 }

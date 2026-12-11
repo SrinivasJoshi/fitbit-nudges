@@ -24,12 +24,7 @@ struct FoodVoiceScreen: View {
             List {
                 Group { content }.listRowBackground(Tone.surface)
             }
-            .surfaceRows()
-            .navigationTitle(draft == nil ? "Logging by voice" : "Check and log")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(draft == nil ? "Cancel" : "Discard") { dismiss() } }
-            }
+            .sheetChrome(draft == nil ? "Logging by voice" : "Check and log", cancelTitle: draft == nil ? "Cancel" : "Discard", cancel: { dismiss() })
             .safeAreaInset(edge: .bottom) { if let draft { confirmBar(draft) } }
             .sheet(isPresented: $addingIngredient) {
                 FoodIngredientForm(original: nil) { added in
@@ -47,30 +42,32 @@ struct FoodVoiceScreen: View {
         switch phase {
         case .recording:
             Section {
-                VStack(spacing: 14) {
-                    Image(systemName: "mic.fill").font(.system(size: 34)).foregroundStyle(Tone.onMoss)
-                        .frame(width: 84, height: 84).background(Tone.moss, in: Circle())
-                    Text("\(clock(elapsed)) / \(clock(Self.limit))").font(.title2).monospacedDigit().foregroundStyle(Tone.ink)
+                VStack(spacing: Space.l) {
+                    Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(Tone.onMoss)
+                        .frame(width: Size.micTile, height: Size.micTile).background(Tone.moss, in: Circle())
+                    Text("\(Format.duration(elapsed)) / \(Format.duration(Self.limit))").font(.title2).monospacedDigit().foregroundStyle(Tone.ink)
                     Text("Listening. Say it like you would to a friend: “poha for breakfast, one plate”.")
                         .multilineTextAlignment(.center).foregroundStyle(Tone.ink2)
-                    PillButton(title: "Stop and send", symbol: "arrow.up", prominent: true) { Task { await send() } }
+                    PillButton(title: "Stop and send", symbol: "arrow.up", prominent: true, fill: true) { Task { await send() } }
                         .disabled(recorder == nil)
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, 12)
+                .frame(maxWidth: .infinity).padding(.vertical, Space.l)
             }
-            Section { Button("Type instead") { stopRecording(); phase = .typing } }
+            Section { Button("Type instead") { stopRecording(); phase = .typing }.frame(maxWidth: .infinity, minHeight: Size.hit, alignment: .leading) }
         case .typing:
             Section {
                 TextField("100 grams of paneer for lunch", text: $typed, axis: .vertical).lineLimit(2...6)
-            } header: { Text("What did you eat?").textCase(nil) }
+            } header: { Text("What did you eat?") }
             Section {
-                Button("Send") { let text = typed; Task { await parse(text) } }
+                PillButton(title: "Send", symbol: "arrow.up", prominent: true, fill: true) { let text = typed; Task { await parse(text) } }
                     .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
         case .working(let heard):
             Section {
                 if let heard { quote(heard) }
-                HStack(spacing: 12) { ProgressView(); Text("Working out what you ate…").foregroundStyle(Tone.ink) }
+                HStack(spacing: Space.l) { ProgressView(); Text("Working out what you ate…").foregroundStyle(Tone.ink) }
             } footer: { FoodHint("Usually a few seconds.") }
         case .draft(let d):
             draftContent(d)
@@ -80,9 +77,12 @@ struct FoodVoiceScreen: View {
             } description: {
                 Text(message)
             } actions: {
-                if let retry { PillButton(title: "Retry", symbol: "arrow.clockwise", prominent: true) { Task { await retry() } } }
-                PillButton(title: "Record again", symbol: "mic") { Task { await record() } }
-                PillButton(title: "Type instead", symbol: "keyboard") { phase = .typing }
+                VStack(spacing: Space.m) {
+                    if let retry { PillButton(title: "Retry", symbol: "arrow.clockwise", prominent: true, fill: true) { Task { await retry() } } }
+                    PillButton(title: "Record again", symbol: "mic", fill: true) { Task { await record() } }
+                    PillButton(title: "Type instead", symbol: "keyboard", fill: true) { phase = .typing }
+                }
+                .frame(maxWidth: Size.actionColumn)
             }
             .listRowBackground(Color.clear)
         }
@@ -101,14 +101,14 @@ struct FoodVoiceScreen: View {
                     chips(FoodCategory.allCases.map { ($0.title, $0.title, false) }, d)
                 }
                 if question.contains("(half, full, or grams)") { chips([("Half", "Half", false), ("Full", "Full", false)], d) }
-            } header: { Text("Needs an answer").textCase(nil) }
+            } header: { Text("Needs an answer") }
         }
         ForEach(FoodCategory.allCases) { category in
             let entries = d.entries.filter { $0.category == category }
             if !entries.isEmpty {
                 Section {
                     ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: Space.m) {
                             FoodMacroRow(note: amount(entry), protein: entry.protein, carbs: entry.carbs, fat: entry.fat, kcal: entry.kcal) {
                                 Text(entry.displayName)
                             }
@@ -119,7 +119,7 @@ struct FoodVoiceScreen: View {
                             }
                         }
                     }
-                } header: { Text(category.title).textCase(nil) }
+                } header: { Text(category.title) }
             }
         }
         Section {
@@ -129,6 +129,8 @@ struct FoodVoiceScreen: View {
                 if busy { ProgressView() } else {
                     Button("Send", systemImage: "arrow.up.circle.fill") { let text = answer; Task { await reply(d, text) } }
                         .labelStyle(.iconOnly).font(.title2).foregroundStyle(Tone.moss)
+                        .frame(minWidth: Size.hit, minHeight: Size.hit).contentShape(Rectangle())
+                        .buttonStyle(.borderless)
                         .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -148,9 +150,12 @@ struct FoodVoiceScreen: View {
     /// One-tap replies: (label, what to send, already picked).
     private func chips(_ options: [(String, String, Bool)], _ d: VoiceDraft) -> some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: Space.m) {
                 ForEach(options, id: \.0) { label, text, picked in
-                    PillButton(title: label, prominent: picked) { Task { await reply(d, text) } }.disabled(busy || picked)
+                    // Picked stays bright (it's the selection); tapping it again does nothing.
+                    PillButton(title: label, prominent: picked) { if !picked { Task { await reply(d, text) } } }
+                        .disabled(busy)
+                        .accessibilityAddTraits(picked ? .isSelected : [])
                 }
             }
         }
@@ -170,15 +175,13 @@ struct FoodVoiceScreen: View {
                 Spacer()
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 10)
+        .padding(.horizontal, Space.xxl).padding(.vertical, Space.l)
         .background(Tone.surface)
     }
 
     private func quote(_ text: String) -> some View {
         Text("“\(text)”").font(.title3).foregroundStyle(Tone.ink)
     }
-
-    private func clock(_ t: TimeInterval) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
 
     // MARK: Recording
 
@@ -287,15 +290,15 @@ enum FoodVoiceHandoff { case send(AVAudioRecorder), keep(AVAudioRecorder) }
     private var recorder: AVAudioRecorder?
     private var failed = false   // no permission or no mic: the sheet shows why
 
-    var locking: Bool { drag.height < -60 }
-    var cancelling: Bool { !locking && drag.width < -60 }
+    var locking: Bool { drag.height < -Motion.dragCommit }
+    var cancelling: Bool { !locking && drag.width < -Motion.dragCommit }
 
     func press() {
         guard !pressed else { return }
         pressed = true; drag = .zero; presses += 1
         let press = presses
         Task {
-            try? await Task.sleep(for: .milliseconds(350))
+            try? await Task.sleep(for: Motion.holdDelay)
             guard pressed, press == presses else { return }
             since = .now
             guard await AVAudioApplication.requestRecordPermission(),

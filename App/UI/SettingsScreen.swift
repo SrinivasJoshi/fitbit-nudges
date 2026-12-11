@@ -17,12 +17,7 @@ struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let error = library.error, !library.preview {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
-                    }
-                    .listRowBackground(Tone.surface)
-                }
+                ErrorSection(library.preview ? nil : library.error)
                 Section {
                     LabeledContent("Status", value: band.keysReady ? "Stored on this iPhone" : "Not imported")
                     Button(band.keysReady ? "Replace key file" : "Import key file") {

@@ -33,11 +33,8 @@ private struct FoodDayView: View {
                         Label("Showing what was last loaded", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Tone.ink2)
                     }
                     .listRowBackground(Tone.surface)
-                } else if let error = state.error, state.day != nil {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
-                    }
-                    .listRowBackground(Tone.surface)
+                } else if state.day != nil {
+                    ErrorSection(state.error)
                 }
                 if let day = state.day {
                     Section { SummaryCard(day: day) }.listRowBackground(Tone.surface)
@@ -54,24 +51,23 @@ private struct FoodDayView: View {
                         }
                     }
                 } else if let error = state.error {
-                    ContentUnavailableView {
-                        Label("Couldn’t load this day", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        PillButton(title: "Retry", symbol: "arrow.clockwise", busy: state.loading) { Task { await state.load() } }
-                    }
-                    .listRowBackground(Color.clear)
+                    LoadFailedRow(title: "Couldn’t load this day", error: error, busy: state.loading) { reload() }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 200).listRowBackground(Color.clear)
+                    LoadingRow()
                 }
             }
             .surfaceRows()
             .contentMargins(.top, 0, for: .scrollContent)
-            .listSectionSpacing(20)
+            .listSectionSpacing(Space.xxl)
             .refreshable { await state.load() }
             .task(id: state.date) { await state.load() }
             .toolbar {
+                if !state.isToday {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Today", systemImage: "arrow.uturn.backward") { state.show(Food.today()) }
+                            .labelStyle(.titleAndIcon)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
@@ -121,28 +117,23 @@ private struct FoodDayView: View {
     private var header: some View {
         HStack {
             Button { state.show(Food.shift(state.date, by: -1)) } label: {
-                Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+                Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: Size.hit, height: Size.hit)
             }
             .foregroundStyle(Tone.moss)
             .accessibilityLabel("Previous day")
             Spacer()
-            VStack(spacing: 2) {
-                Button { picking = true } label: {
-                    VStack(spacing: 2) {
-                        Text(Food.title(state.date)).font(.system(size: 28, weight: .bold)).foregroundStyle(Tone.ink)
-                        Label(Food.subtitle(state.date), systemImage: "calendar")
-                            .font(.subheadline).foregroundStyle(Tone.ink2)
-                    }
+            Button { picking = true } label: {
+                VStack(spacing: Space.xxs) {
+                    Text(Food.title(state.date)).font(.screenTitle).foregroundStyle(Tone.ink)
+                    Label(Food.subtitle(state.date), systemImage: "calendar")
+                        .font(.subheadline).foregroundStyle(Tone.ink2)
                 }
-                .accessibilityLabel("Choose date, \(Food.subtitle(state.date))")
-                if !state.isToday {
-                    Button("Back to today") { state.show(Food.today()) }
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Tone.moss)
-                }
+                .frame(minHeight: Size.hit)
             }
+            .accessibilityLabel("Choose date, \(Food.subtitle(state.date))")
             Spacer()
             Button { state.show(Food.shift(state.date, by: 1)) } label: {
-                Image(systemName: "chevron.right").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+                Image(systemName: "chevron.right").font(.title3.weight(.semibold)).frame(width: Size.hit, height: Size.hit)
             }
             .foregroundStyle(state.isToday ? Tone.ink3 : Tone.moss)
             .disabled(state.isToday)
@@ -155,10 +146,16 @@ private struct FoodDayView: View {
         Section {
             if entries.isEmpty {
                 Button { addingTo = category } label: {
-                    Text("Nothing yet").font(.subheadline).foregroundStyle(Tone.ink2).frame(maxWidth: .infinity, alignment: .leading)
+                    Label {
+                        Text("Add to \(category.title)").foregroundStyle(Tone.ink2)
+                    } icon: {
+                        Image(systemName: "plus.circle.fill").foregroundStyle(Tone.moss)
+                    }
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, minHeight: Size.hit, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Add to \(category.title)")
-                .listRowBackground(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .listRowBackground(RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
                         .strokeBorder(Tone.hairline, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).padding(1))
             } else {
                 ForEach(entries) { entry in
@@ -180,7 +177,6 @@ private struct FoodDayView: View {
                 Text("\(Food.number(entries.reduce(0) { $0 + $1.kcal })) kcal")
                     .font(.subheadline).monospacedDigit().foregroundStyle(Tone.ink2)
             }
-            .textCase(nil)
             .accessibilityAddTraits(.isHeader)
         }
     }
@@ -191,25 +187,24 @@ private struct FoodHoldOverlay: View {
     let hold: FoodVoiceHold
     let since: Date
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: Space.l) {
             Text(hold.locking ? "Let go to lock. Keep talking after." : hold.cancelling ? "Let go to cancel." : "Listening while you hold. Let go to send, slide up to lock.")
                 .font(.subheadline).foregroundStyle(Tone.ink).multilineTextAlignment(.center)
-            HStack(spacing: 12) {
-                Circle().fill(Tone.signal).frame(width: 8, height: 8)
+            HStack(spacing: Space.l) {
+                Circle().fill(Tone.signal).frame(width: Space.m, height: Space.m)
                 TimelineView(.periodic(from: since, by: 1)) { context in
-                    let t = Int(context.date.timeIntervalSince(since))
-                    Text(String(format: "%d:%02d", t / 60, t % 60)).monospacedDigit().foregroundStyle(Tone.signal)
+                    Text(Format.duration(context.date.timeIntervalSince(since))).monospacedDigit().foregroundStyle(Tone.signal)
                 }
                 Label("Slide to cancel", systemImage: "chevron.left").font(.subheadline).foregroundStyle(Tone.ink2)
                 Spacer()
                 Image(systemName: hold.locking ? "lock.fill" : hold.cancelling ? "xmark" : "mic.fill")
                     .font(.title3).foregroundStyle(Tone.onMoss)
-                    .frame(width: 56, height: 56).background(hold.cancelling ? Tone.signal : Tone.moss, in: Circle())
+                    .frame(width: Size.fab, height: Size.fab).background(hold.cancelling ? Tone.signal : Tone.moss, in: Circle())
             }
-            .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 8)
+            .padding(.leading, Space.xxl).padding(.trailing, Space.m).padding(.vertical, Space.m)
             .background(Tone.surface, in: Capsule())
         }
-        .padding(12)
+        .padding(Space.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .background(Tone.canvas.opacity(0.85).ignoresSafeArea())
         .allowsHitTesting(false)
@@ -223,10 +218,10 @@ private struct SummaryCard: View {
         let kcal = day.totals.kcal ?? 0, target = day.target
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text("Calories").font(.footnote).foregroundStyle(Tone.ink2)
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(Food.number(kcal)).font(.system(size: 54, weight: .light)).monospacedDigit()
+                    HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                        Text(Food.number(kcal)).scaledFont(TextSize.hero, .light)
                             .foregroundStyle(Tone.ink).minimumScaleFactor(0.6).lineLimit(1)
                         Text(target.map { "/ \(Food.number($0.kcal)) kcal" } ?? "kcal").foregroundStyle(Tone.ink2)
                     }
@@ -234,24 +229,21 @@ private struct SummaryCard: View {
                 Spacer()
                 if let target {
                     let over = kcal > target.kcal
-                    VStack(alignment: .trailing, spacing: 0) {
-                        Text(Food.number(abs(target.kcal - kcal))).font(.title2).monospacedDigit()
-                            .foregroundStyle(over ? Tone.signal : Tone.ink)
-                        Text(over ? "over" : "left").font(.footnote).foregroundStyle(Tone.ink2)
-                    }
+                    StatStack(value: Food.number(abs(target.kcal - kcal)), caption: over ? "over" : "left", alignment: .trailing,
+                              valueFont: .title2, valueColor: over ? Tone.signal : Tone.ink, captionFont: .footnote)
                 }
             }
             if let target, target.kcal > 0 {
-                MilestoneTrack(progress: kcal / target.kcal, ticks: []).padding(.top, 14)
+                MilestoneTrack(progress: kcal / target.kcal).padding(.top, Space.l)
             }
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: Space.xl) {
                 Macro(title: "Protein", value: day.totals.protein ?? 0, target: target?.protein)
                 Macro(title: "Carbs", value: day.totals.carbs ?? 0, target: target?.carbs)
                 Macro(title: "Fat", value: day.totals.fat ?? 0, target: target?.fat)
             }
-            .padding(.top, 18)
+            .padding(.top, Space.xl)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, Space.s)
         .accessibilityElement(children: .combine)
     }
 }
@@ -259,20 +251,13 @@ private struct SummaryCard: View {
 private struct Macro: View {
     let title: String, value: Double, target: Double?
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.s) {
             Text(title).font(.footnote).foregroundStyle(Tone.ink2)
             (Text(Food.number(value, decimals: 1)).foregroundStyle(Tone.ink)
              + Text(target.map { " / \(Food.number($0)) g" } ?? " g").font(.footnote).foregroundStyle(Tone.ink2))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
             if let target, target > 0 {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Tone.sunken)
-                        Capsule().fill(value > target ? Tone.signal : Tone.moss)
-                            .frame(width: geo.size.width * min(1, value / target))
-                    }
-                }
-                .frame(height: 5)
+                MilestoneTrack(progress: value / target, height: 5, overColor: Tone.signal)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,15 +278,9 @@ private struct FoodDayPicker: View {
             DatePicker("Day", selection: $date, in: ...Date(), displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .environment(\.timeZone, Food.calendar.timeZone)
-                .padding(.horizontal)
+                .padding(.horizontal, Space.xl)
                 .frame(maxHeight: .infinity, alignment: .top)
-                .screenBackground()
-                .navigationTitle("Choose day")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Show") { pick(Food.day(date)); dismiss() } }
-                }
+                .sheetChrome("Choose day", cancel: { dismiss() }, save: SheetSave(title: "Show") { pick(Food.day(date)); dismiss() })
         }
         .presentationDetents([.medium, .large])
     }

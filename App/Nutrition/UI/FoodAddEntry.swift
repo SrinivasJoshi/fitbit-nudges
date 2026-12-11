@@ -32,31 +32,23 @@ struct FoodAddEntry: View {
         NavigationStack {
             List {
                 Section {
+                    // What you're adding decides everything below, so it comes first.
+                    Picker("Add", selection: $byIngredients) { Text("Saved meal").tag(false); Text("Ingredients").tag(true) }
+                        .pickerStyle(.segmented).controlSize(.large)
                     Picker("Meal", selection: $picked) {
                         ForEach(FoodCategory.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.segmented).controlSize(.large)
                     DatePicker("For", selection: $day, in: ...Date(), displayedComponents: .date)
                         .environment(\.timeZone, Food.calendar.timeZone)
-                    Picker("Add", selection: $byIngredients) { Text("Meal").tag(false); Text("Ingredients").tag(true) }
-                        .pickerStyle(.segmented)
                 }
                 .listRowBackground(Tone.surface)
                 if byIngredients { ingredients } else { meal }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal).listRowBackground(Tone.surface)
-                }
+                ErrorSection(error)
             }
-            .surfaceRows()
-            .contentMargins(.top, 16, for: .scrollContent)
-            .navigationTitle("Add food")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }.disabled(busy || !canSave)
-                }
-            }
+            .contentMargins(.top, Space.xl, for: .scrollContent)
+            .sheetChrome("Add food", cancel: { dismiss() },
+                         save: SheetSave(enabled: canSave, busy: busy) { Task { await save() } })
             .task(id: query) { await search() }
         }
     }
@@ -71,12 +63,11 @@ struct FoodAddEntry: View {
             Section("Total · \(lines.count) \(lines.count == 1 ? "item" : "items") · \(Food.number(lines.grams)) g") {
                 FoodNutrientsRow(totals: lines.totals)
             }
-            .textCase(nil)
             .listRowBackground(Tone.surface)
         }
         Section {
             TextField("Entry name", text: $name)
-        } header: { Text("Name (optional)").textCase(nil) } footer: { FoodHint("Left blank, it’s named from the items.") }
+        } header: { Text("Name (optional)") } footer: { FoodHint("Left blank, it’s named from the items.") }
         .listRowBackground(Tone.surface)
         Section { FoodIngredientSearch(lines: $lines) }.listRowBackground(Tone.surface)
     }
@@ -91,12 +82,12 @@ struct FoodAddEntry: View {
         .listRowBackground(Tone.surface)
         if let detail {
             Section("Portion") { FoodPortionPicker(fraction: $fraction) }
-                .textCase(nil).listRowBackground(Tone.surface)
+                .listRowBackground(Tone.surface)
             if detail.items.isEmpty {
                 Text("This meal has no ingredients, so it can’t be logged.").foregroundStyle(Tone.ink2).listRowBackground(Tone.surface)
             } else if let f = fraction {
                 Section("Preview · \(Food.number(detail.rawGrams * f)) g") { FoodNutrientsRow(totals: detail.totals, fraction: f) }
-                    .textCase(nil).listRowBackground(Tone.surface)
+                    .listRowBackground(Tone.surface)
             }
         }
     }
@@ -108,7 +99,7 @@ struct FoodAddEntry: View {
     }
 
     private func search() async {
-        if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+        if !query.isEmpty { try? await Task.sleep(for: Motion.searchDebounce) }
         guard !Task.isCancelled else { return }
         do {
             meals = try await FoodAPI.meals(matching: query)
@@ -141,19 +132,16 @@ struct FoodAddEntry: View {
     private func handle(_ error: Error) { if let text = APIError.message(for: error) { self.error = text } }
 }
 
+/// The shared meal row, with a check on the picked one.
 private struct MealRow: View {
     let meal: Meal, detail: MealDetail?
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(meal.name).foregroundStyle(Tone.ink)
-                if let detail {
-                    Text("\(detail.items.count) \(detail.items.count == 1 ? "ingredient" : "ingredients") · \(Food.number(detail.totals.kcal ?? 0)) kcal per meal")
-                        .font(.subheadline).foregroundStyle(Tone.ink2)
-                }
-            }
-            Spacer()
+        HStack(spacing: Space.l) {
+            FoodMealSummaryRow(meal: meal, detail: detail).frame(maxWidth: .infinity, alignment: .leading)
             if detail != nil { Image(systemName: "checkmark").foregroundStyle(Tone.moss) }
         }
+        .frame(minHeight: Size.hit)
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(detail != nil ? .isSelected : [])
     }
 }

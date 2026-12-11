@@ -35,67 +35,46 @@ struct FoodEditEntry: View {
             List {
               Group {
                 Section {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Space.xs) {
                         Text(entry.displayName).font(.title3.weight(.semibold)).foregroundStyle(Tone.ink)
                         Text(subtitle).font(.subheadline).foregroundStyle(Tone.ink2)
                     }
                 }
                 if isMeal {
                     Section("Portion") { FoodPortionPicker(fraction: $fraction) }
-                    .textCase(nil)
                 }
                 Section("Meal") {
                     Picker("Meal", selection: $category) {
                         ForEach(FoodCategory.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.segmented).controlSize(.large)
                 }
-                .textCase(nil)
                 Section {
                     DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
                         .environment(\.timeZone, Food.calendar.timeZone)
                 }
                 Section {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(Food.number(entry.kcal * scale)).font(.title).monospacedDigit().foregroundStyle(Tone.ink)
-                            Text("kcal").font(.caption).foregroundStyle(Tone.ink2)
-                        }
-                        Spacer()
-                        macro("P", entry.protein)
-                        macro("C", entry.carbs)
-                        macro("F", entry.fat)
-                        if let fibre = entry.fibre { macro("Fibre", fibre) }
-                    }
-                    .accessibilityElement(children: .combine)
+                    FoodNutrientsRow(totals: NutrientTotals(kcal: entry.kcal, protein: entry.protein, carbs: entry.carbs,
+                                                            fat: entry.fat, fibre: entry.fibre), fraction: scale)
                 } header: {
                     Text(entry.grams.map { "This entry · \(Food.number($0 * scale)) g" } ?? "This entry")
                 } footer: {
                     FoodHint(isMeal ? "Portions rescale from what you logged. Later recipe edits never change this entry."
                                 : "To change amounts, delete this entry and add it again.")
                 }
-                .textCase(nil)
-                if let error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal) }
-                }
+                ErrorSection(error)
                 Section {
                     Button("Delete entry", role: .destructive) { confirmingDelete = true }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: Size.hit)
                         .disabled(busy)
                 }
               }
               .listRowBackground(Tone.surface)
             }
-            .surfaceRows()
-            .navigationTitle("Edit entry")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { run { _ = try await FoodAPI.updateEntry(entry.id, change) } }
-                        .disabled(busy || change == EntryChange() || (isMeal && fraction == nil))
-                }
-            }
+            .sheetChrome("Edit entry", cancel: { dismiss() },
+                         save: SheetSave(enabled: change != EntryChange() && !(isMeal && fraction == nil), busy: busy) {
+                             run { _ = try await FoodAPI.updateEntry(entry.id, change) }
+                         })
             .confirmationDialog("Delete this entry?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete entry", role: .destructive) { run { try await FoodAPI.deleteEntry(entry.id) } }
             }
@@ -107,14 +86,6 @@ struct FoodEditEntry: View {
         let count = entry.items?.count ?? 0
         let items = count == 1 ? "1 item" : "\(count) items"
         return entry.grams.map { "\(items) · \(Food.number($0)) g" } ?? items
-    }
-
-    private func macro(_ letter: String, _ value: Double) -> some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            Text(Food.number(value * scale, decimals: 1)).monospacedDigit().foregroundStyle(Tone.ink)
-            Text(letter).font(.caption).foregroundStyle(Tone.ink2)
-        }
-        .padding(.leading, 10)
     }
 
     private func run(_ action: @escaping () async throws -> Void) {

@@ -46,7 +46,7 @@ struct FoodIngredientForm: View {
                         ForEach(scan.warnings ?? [], id: \.self) {
                             Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
                         }
-                    } header: { Text("Read from your photo").textCase(nil) }
+                    } header: { Text("Read from your photo") }
                     .listRowBackground(Tone.surface)
                 }
 
@@ -61,7 +61,7 @@ struct FoodIngredientForm: View {
                         }
                         .tint(Tone.moss)
                     }
-                } header: { Text("Details").textCase(nil) }
+                } header: { Text("Details") }
                 .listRowBackground(Tone.surface)
 
                 Section {
@@ -70,14 +70,12 @@ struct FoodIngredientForm: View {
                     field("Carbs", "g", $carbs, read: scan.map { ($0.ingredient.carbs, $0.confidence.carbs) })
                     field("Fat", "g", $fat, read: scan.map { ($0.ingredient.fat, $0.confidence.fat) })
                     field("Fibre", "g", $fibre, placeholder: "Unknown", read: scan.map { ($0.ingredient.fibre, $0.confidence.fibre) })
-                } header: { Text("Per 100 g").textCase(nil) } footer: {
+                } header: { Text("Per 100 g") } footer: {
                     if scan != nil { FoodHint("Fields marked Check are ones the label didn’t make clear. Nothing is guessed: empty means not found.") }
                 }
                 .listRowBackground(Tone.surface)
 
-                if let error {
-                    Section { Text(error).foregroundStyle(.red) }.listRowBackground(Tone.surface)
-                }
+                ErrorSection(error)
 
                 if editing != nil {
                     Section {
@@ -86,15 +84,8 @@ struct FoodIngredientForm: View {
                     .listRowBackground(Tone.surface)
                 }
             }
-            .surfaceRows()
-            .navigationTitle(scan != nil ? "Review label" : editing == nil ? "New ingredient" : "Ingredient")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button("Save") { Task { await save() } }.disabled(!valid) }
-                }
-            }
+            .sheetChrome(scan != nil ? "Review label" : editing == nil ? "New ingredient" : "Ingredient", cancel: { dismiss() },
+                         save: SheetSave(enabled: valid, busy: busy) { Task { await save() } })
             .sheet(isPresented: $viewingPhoto) {
                 if let image = photo.flatMap(UIImage.init(data:)) {
                     Image(uiImage: image).resizable().scaledToFit().padding().presentationDetents([.medium, .large])
@@ -124,22 +115,23 @@ struct FoodIngredientForm: View {
     }
 
     private func text(_ label: String, _ text: Binding<String>, placeholder: String = "Optional", check: Bool = false) -> some View {
-        LabeledContent { TextField(placeholder, text: text).multilineTextAlignment(.trailing) } label: { title(label, check: check) }
+        LabeledContent { TextField(placeholder, text: text).multilineTextAlignment(.trailing).frame(minHeight: Size.hit) } label: { title(label, check: check) }
     }
 
     /// read: the scanned value and its confidence, to mark unclear values and say "Not found" for missing ones.
     private func field(_ label: String, _ unit: String, _ text: Binding<String>, placeholder: String = "0",
                        read: (value: Double?, confidence: Double?)? = nil) -> some View {
         LabeledContent {
-            HStack(spacing: 6) {
+            HStack(spacing: Space.s) {
                 TextField(read.map { $0.value == nil } == true ? "Not found" : placeholder, text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit()
+                    .frame(minHeight: Size.hit)
                 Text(unit).foregroundStyle(Tone.ink2).frame(width: 40, alignment: .leading)
             }
         } label: { title(label, check: doubtful(read?.value, read?.confidence)) }
     }
 
     private func title(_ label: String, check: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.s) {
             Text(label)
             if check { Text("Check").font(.caption.weight(.semibold)).foregroundStyle(Tone.signal) }
         }

@@ -30,36 +30,27 @@ struct FoodMealBuilder: View {
                     TextField("Notes (optional)", text: $notes, axis: .vertical)
                 }
                 .listRowBackground(Tone.surface)
-                Section { FoodIngredientRows(lines: $lines) } header: { Text("Ingredients, raw").textCase(nil) }
+                Section { FoodIngredientRows(lines: $lines) } header: { Text("Ingredients, raw") }
                     .listRowBackground(Tone.surface)
                 if !lines.isEmpty {
                     let grams = lines.grams, totals = lines.totals
-                    Section { FoodNutrientsRow(totals: totals) } header: { Text("Full recipe · \(Food.number(grams)) g raw").textCase(nil) }
+                    Section { FoodNutrientsRow(totals: totals) } header: { Text("Full recipe · \(Food.number(grams)) g raw") }
                         .listRowBackground(Tone.surface)
                     if grams > 0 {
-                        Section { FoodNutrientsRow(totals: totals, fraction: 100 / grams) } header: { Text("Per 100 g").textCase(nil) }
+                        Section { FoodNutrientsRow(totals: totals, fraction: 100 / grams) } header: { Text("Per 100 g") }
                             .listRowBackground(Tone.surface)
                     }
                 }
-                if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal).listRowBackground(Tone.surface) }
+                ErrorSection(error)
                 if original != nil {
                     Section {
                         Button("Archive meal", role: .destructive) { confirmingArchive = true }.disabled(busy)
-                    } header: { Text("Edits apply to future logs only. Past entries keep their values.").textCase(nil) }
+                    } header: { Text("Edits apply to future logs only. Past entries keep their values.") }
                     .listRowBackground(Tone.surface)
                 }
             }
-            .surfaceRows()
-            .navigationTitle(original == nil ? "New meal" : "Edit meal")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else {
-                        Button("Save") { Task { await save() } }.disabled(trimmedName.isEmpty || lines.items == nil)
-                    }
-                }
-            }
+            .sheetChrome(original == nil ? "New meal" : "Edit meal", cancel: { dismiss() },
+                         save: SheetSave(enabled: !trimmedName.isEmpty && lines.items != nil, busy: busy) { Task { await save() } })
             .confirmationDialog("Archive this meal?", isPresented: $confirmingArchive, titleVisibility: .visible) {
                 Button("Archive", role: .destructive) { Task { await archive() } }
             } message: { Text("It leaves search. Past logs never change.") }

@@ -23,12 +23,7 @@ struct NudgesScreen: View {
     var body: some View {
         NavigationStack {
             List {
-                if let error = library.error, !library.preview {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
-                    }
-                    .listRowBackground(Tone.surface)
-                }
+                ErrorSection(library.preview ? nil : library.error)
                 if !band.keysReady && !library.preview {
                     Section {
                         Label("Import your device key in Settings", systemImage: "key")
@@ -79,7 +74,7 @@ struct NudgesScreen: View {
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .floatingButtons { Button { adding = true } label: { FloatingIcon(symbol: "plus") }.accessibilityLabel("Add nudge") }
+            .floatingButtons { FloatingAddButton(label: "Add nudge") { adding = true } }
             .sheet(isPresented: $adding) { NudgeEditor(original: nil) }
             .sheet(item: $editing) { NudgeEditor(original: $0) }
             .sheet(isPresented: $showingSettings) { SettingsScreen() }
@@ -108,11 +103,11 @@ private struct NudgeRow: View {
     let open: () -> Void
     let toggle: (Bool) -> Void
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.l) {
             VStack(alignment: .leading, spacing: 0) {
-                    Text(item.time).font(.system(size: 38, weight: .light)).monospacedDigit()
+                    Text(item.time).scaledFont(TextSize.time, .light)
                         .foregroundStyle(item.enabled ? Tone.ink : Tone.ink3)
-                    HStack(spacing: 6) {
+                    HStack(spacing: Space.s) {
                         Text(item.kind.title).fontWeight(.medium)
                             .foregroundStyle(item.kind == .alarm ? Tone.signal : Tone.moss)
                         Text(item.label.isEmpty ? item.daysLabel : "\(item.label) · \(item.daysLabel)")
@@ -125,7 +120,6 @@ private struct NudgeRow: View {
             .accessibilityAddTraits(.isButton)
             Toggle("Enabled", isOn: Binding(get: { item.enabled }, set: toggle)).labelsHidden()
         }
-        .padding(.vertical, 0)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.time), \(item.kind.title), \(item.daysLabel), \(item.enabled ? "on" : "off")")
     }
@@ -159,25 +153,25 @@ struct NudgeEditor: View {
                 Section { DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute).datePickerStyle(.wheel) }
                     .listRowBackground(Tone.surface)
                 Section("Repeat") {
-                    HStack(spacing: 8) {
+                    // Columns touch, so the whole row is tappable; each column is at least 44 pt tall.
+                    HStack(spacing: 0) {
                         ForEach(0..<7, id: \.self) { bit in
                             let on = days & (1 << bit) != 0
                             Button { days ^= (1 << bit) } label: {
                                 Text(Self.dayLetters[bit]).font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .frame(width: Size.dayCircle, height: Size.dayCircle)
                                     .background(on ? Tone.moss : Tone.sunken, in: Circle())
                                     .foregroundStyle(on ? Tone.onMoss : Tone.ink2)
-                                    .contentShape(Circle())
+                                    .frame(maxWidth: .infinity, minHeight: Size.hit)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(PressStyle())
                             .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }
-                    HStack {
+                    HStack(spacing: Space.m) {
                         preset("Every day", CustomAlarm.everyDay)
-                        Spacer()
                         preset("Weekdays", CustomAlarm.weekdays)
-                        Spacer()
                         preset("Weekends", CustomAlarm.weekends)
                     }
                 }
@@ -185,21 +179,16 @@ struct NudgeEditor: View {
                 Section("Type") {
                     Picker("Type", selection: $kind) {
                         ForEach(ScheduleKind.allCases) { Text($0.title).tag($0) }
-                    }.pickerStyle(.segmented)
+                    }.pickerStyle(.segmented).controlSize(.large)
                     Text(kind == .nudge ? "3 hard buzzes, then stops." : "Buzzes until you double-tap the band.")
                         .font(.subheadline).foregroundStyle(Tone.ink2)
                 }
                 .listRowBackground(Tone.surface)
                 Section { TextField("Label (optional)", text: $label) }.listRowBackground(Tone.surface)
             }
-            .surfaceRows()
-            .navigationTitle(original == nil ? "New nudge" : "Edit nudge")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
+            .sheetChrome(original == nil ? "New nudge" : "Edit nudge", cancel: { dismiss() })
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
+                VStack(spacing: Space.m) {
                     if let error = library.error {
                         Text(error).font(.subheadline).foregroundStyle(Tone.signal)
                     }
@@ -207,13 +196,10 @@ struct NudgeEditor: View {
                         Text("A \(clash!.kind.title.lowercased()) already exists at this time.")
                             .font(.subheadline).foregroundStyle(Tone.signal)
                     }
-                    Button { save() } label: {
-                        Text("Save").font(.body.weight(.semibold)).frame(width: 160, height: 22)
-                    }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                    .disabled(days == 0 || clash != nil)
+                    PillButton(title: "Save", prominent: true, fill: true) { save() }
+                        .disabled(days == 0 || clash != nil)
                 }
-                .padding(.bottom, 8)
+                .padding(.horizontal, Space.xxl).padding(.bottom, Space.m)
                 .frame(maxWidth: .infinity)
                 .background(Tone.canvas)
             }
@@ -221,10 +207,8 @@ struct NudgeEditor: View {
     }
 
     private func preset(_ title: String, _ value: UInt8) -> some View {
-        Button(title) { days = value }
-            .buttonStyle(.borderless)
-            .font(.subheadline.weight(days == value ? .semibold : .regular))
-            .foregroundStyle(days == value ? Tone.moss : Tone.ink2)
+        PillButton(title: title, prominent: days == value, fill: true) { days = value }
+            .accessibilityAddTraits(days == value ? .isSelected : [])
     }
 
     /// Another reminder at the same minute on any shared day would fire together.

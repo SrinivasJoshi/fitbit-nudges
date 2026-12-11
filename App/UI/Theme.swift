@@ -9,6 +9,50 @@ extension Color {
     }
 }
 
+// MARK: Design tokens. Every spacing, radius, size and motion value in the app comes from here.
+
+/// Spacing on a 4-point grid, with 2 and 6 for tight text stacks.
+enum Space {
+    static let xxs: CGFloat = 2, xs: CGFloat = 4, s: CGFloat = 6, m: CGFloat = 8
+    static let l: CGFloat = 12, xl: CGFloat = 16, xxl: CGFloat = 20, xxxl: CGFloat = 24
+}
+
+enum Radius {
+    static let card: CGFloat = 26, row: CGFloat = 22, tile: CGFloat = 20, field: CGFloat = 16
+}
+
+/// Fixed sizes. Anything tappable is at least `hit` (Apple's 44 pt minimum).
+enum Size {
+    static let hit: CGFloat = 44
+    static let control: CGFloat = 44      // pill buttons
+    static let fab: CGFloat = 56          // round floating button
+    static let field: CGFloat = 56        // large text field
+    static let numberField: CGFloat = 88  // inline grams / amount box
+    static let dayCircle: CGFloat = 40    // weekday toggles (tap area stays `hit`)
+    static let iconTile: CGFloat = 64
+    static let micTile: CGFloat = 84
+    static let actionColumn: CGFloat = 280  // max width of stacked full-width pills
+}
+
+enum Motion {
+    static let press = Animation.easeOut(duration: 0.12)
+    static let fade = Animation.easeOut(duration: 0.2)
+    static let fill = Animation.spring(duration: 0.5, bounce: 0.1)
+    static let breathe = Animation.easeInOut(duration: 0.9).repeatForever()
+    /// How long + must be held before it records.
+    static let holdDelay = Duration.milliseconds(350)
+    /// How far a hold must slide (points) to lock or cancel.
+    static let dragCommit: CGFloat = 60
+    /// Pause after typing before a search runs.
+    static let searchDebounce = Duration.milliseconds(250)
+}
+
+/// Point sizes for the few large numbers; they scale with Dynamic Type via `scaledFont`.
+enum TextSize {
+    static let hero: CGFloat = 54   // calories on Today
+    static let time: CGFloat = 38   // a nudge's time
+}
+
 /// Palette derived from the app icon: moss green and bone, with one warm tone
 /// reserved for values outside a person's usual range.
 enum Tone {
@@ -32,6 +76,21 @@ extension Font {
         .system(size: size, weight: weight)
     }
     static let eyebrow = Font.footnote.weight(.semibold)
+    /// The big title on Today and Login (28 pt at default size, scales).
+    static let screenTitle = Font.title.bold()
+}
+
+/// A fixed-size system font that still follows Dynamic Type.
+private struct ScaledFont: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let weight: Font.Weight, digits: Bool
+    init(_ size: CGFloat, _ weight: Font.Weight, relativeTo style: Font.TextStyle, digits: Bool) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: style); self.weight = weight; self.digits = digits
+    }
+    func body(content: Content) -> some View {
+        let font = Font.system(size: size, weight: weight)
+        return content.font(digits ? font.monospacedDigit() : font)
+    }
 }
 
 struct Eyebrow: View {
@@ -51,7 +110,7 @@ struct Card<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
-            .background(Tone.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .background(Tone.surface, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
 }
 
@@ -61,29 +120,94 @@ struct PressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(Motion.press, value: configuration.isPressed)
     }
 }
 
+/// fill: stretch to the available width (primary actions, stacked choices).
 struct PillButton: View {
     let title: String
     var symbol: String?
     var prominent = false
     var busy = false
+    var fill = false
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: Space.s) {
                 if busy { ProgressView().controlSize(.small).tint(prominent ? Tone.onMoss : Tone.ink) }
                 else if let symbol { Image(systemName: symbol).font(.subheadline.weight(.semibold)) }
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, 16).frame(height: 40)
+            .padding(.horizontal, Space.xl).frame(maxWidth: fill ? .infinity : nil, minHeight: Size.control)
             .foregroundStyle(prominent ? Tone.onMoss : Tone.ink)
             .background(prominent ? Tone.moss : Tone.sunken, in: Capsule())
+            .opacity(enabled ? 1 : 0.45)
             .contentShape(Capsule())
         }.buttonStyle(PressStyle())
     }
+}
+
+/// A red warning line, for errors inside a list row.
+struct ErrorLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal) }
+}
+
+/// The error as its own list section, or nothing when error is nil.
+struct ErrorSection: View {
+    let error: String?
+    init(_ error: String?) { self.error = error }
+    var body: some View {
+        if let error { Section { ErrorLabel(error) }.listRowBackground(Tone.surface) }
+    }
+}
+
+/// The spinner row a list shows before its first load.
+struct LoadingRow: View {
+    var body: some View { ProgressView().frame(maxWidth: .infinity, minHeight: 200).listRowBackground(Color.clear) }
+}
+
+/// "Couldn't load …" with the reason and a Retry pill, as a list row.
+struct LoadFailedRow: View {
+    let title: String, error: String
+    var busy = false
+    let retry: () -> Void
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(error)
+        } actions: {
+            PillButton(title: "Retry", symbol: "arrow.clockwise", busy: busy, action: retry)
+        }
+        .listRowBackground(Color.clear)
+    }
+}
+
+/// A number with a small caption under it ("205" over "kcal").
+struct StatStack: View {
+    let value: String, caption: String
+    var alignment: HorizontalAlignment = .leading
+    var valueFont: Font = .body
+    var valueColor: Color = Tone.ink
+    var captionFont: Font = .caption
+    var body: some View {
+        VStack(alignment: alignment, spacing: 0) {
+            Text(value).font(valueFont).monospacedDigit().foregroundStyle(valueColor)
+            Text(caption).font(captionFont).foregroundStyle(Tone.ink2)
+        }
+    }
+}
+
+/// Cancel and (optionally) Save for a sheet's List or Form, with the shared title and backgrounds.
+struct SheetSave {
+    var title = "Save"
+    var enabled = true
+    var busy = false
+    let action: () -> Void
 }
 
 /// The app mark, drawn from the icon's geometry (1024-point grid, 28° tilt).
@@ -105,32 +229,34 @@ struct PebbleMark: View {
         .rotationEffect(.degrees(28))
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-        .onAppear { if glowing && !reduceMotion { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { breathe = true } } }
+        .onAppear { if glowing && !reduceMotion { withAnimation(Motion.breathe) { breathe = true } } }
         .onChange(of: glowing) { _, on in
-            if on && !reduceMotion { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { breathe = true } }
-            else { withAnimation(.easeOut(duration: 0.2)) { breathe = false } }
+            if on && !reduceMotion { withAnimation(Motion.breathe) { breathe = true } }
+            else { withAnimation(Motion.fade) { breathe = false } }
         }
     }
 }
 
-/// Progress toward the daily goal with milestone ticks.
+/// Progress toward a goal with optional milestone ticks. overColor: the fill once progress passes 1.
 struct MilestoneTrack: View {
     let progress: Double
-    let ticks: [Double]
+    var ticks: [Double] = []
+    var height: CGFloat = 10
+    var overColor: Color? = nil
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width, clamped = min(1, max(0, progress))
             ZStack(alignment: .leading) {
                 Capsule().fill(Tone.sunken)
-                Capsule().fill(Tone.moss).frame(width: max(clamped > 0 ? 10 : 0, width * clamped))
+                Capsule().fill(progress > 1 ? overColor ?? Tone.moss : Tone.moss).frame(width: max(clamped > 0 ? height : 0, width * clamped))
                 ForEach(ticks.filter { $0 > 0 && $0 < 1 }, id: \.self) { tick in
                     Circle().fill(tick <= clamped ? Tone.onMoss.opacity(0.9) : Tone.ink3)
                         .frame(width: 4, height: 4).offset(x: width * tick - 2)
                 }
             }
         }
-        .frame(height: 10)
-        .animation(.spring(duration: 0.5, bounce: 0.1), value: progress)
+        .frame(height: height)
+        .animation(Motion.fill, value: progress)
         .accessibilityElement().accessibilityLabel("Goal progress").accessibilityValue("\(Int(min(1, progress) * 100)) percent")
     }
 }
@@ -178,7 +304,26 @@ struct PatternGlyph: View {
 
 extension View {
     func screenBackground() -> some View { background(Tone.canvas.ignoresSafeArea()) }
-    func surfaceRows() -> some View { scrollContentBackground(.hidden).background(Tone.canvas.ignoresSafeArea()) }
+    /// List/Form chrome: canvas background, and section headers in sentence case.
+    func surfaceRows() -> some View { scrollContentBackground(.hidden).background(Tone.canvas.ignoresSafeArea()).textCase(nil) }
+    /// A fixed point size that scales with Dynamic Type (see TextSize).
+    func scaledFont(_ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .largeTitle, digits: Bool = true) -> some View {
+        modifier(ScaledFont(size, weight, relativeTo: style, digits: digits))
+    }
+    /// Title, inline nav bar, Cancel on the left and Save (or a spinner while busy) on the right.
+    func sheetChrome(_ title: String, cancelTitle: String = "Cancel", cancel: @escaping () -> Void, save: SheetSave? = nil) -> some View {
+        surfaceRows()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(cancelTitle, action: cancel) }
+                if let save {
+                    ToolbarItem(placement: .confirmationAction) {
+                        if save.busy { ProgressView() } else { Button(save.title, action: save.action).disabled(!save.enabled) }
+                    }
+                }
+            }
+    }
 }
 
 enum Format {
@@ -193,6 +338,10 @@ enum Format {
         var minutes = Int((hours * 60).rounded()) % 1440
         if minutes < 0 { minutes += 1440 }
         return String(format: "%02d:%02d", minutes / 60, minutes % 60)
+    }
+    /// Elapsed time as "m:ss".
+    static func duration(_ seconds: TimeInterval) -> String {
+        let t = max(0, Int(seconds)); return String(format: "%d:%02d", t / 60, t % 60)
     }
     /// Whole number with a typographic sign: "+12", "−4", "0".
     static func signed(_ value: Double) -> String {

@@ -29,10 +29,7 @@ struct FoodLabelScan: View {
         } else {
             NavigationStack {
                 List { status.frame(maxWidth: .infinity, minHeight: 420).listRowBackground(Color.clear) }
-                    .surfaceRows()
-                    .navigationTitle("Label photo")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { job?.cancel(); dismiss() } } }
+                    .sheetChrome("Label photo", cancel: { job?.cancel(); dismiss() })
             }
             .fullScreenCover(isPresented: $camera) {
                 FoodCamera { image in camera = false; if let image { read(image) } }.ignoresSafeArea()
@@ -68,12 +65,13 @@ struct FoodLabelScan: View {
     }
 
     private func actions(retry: Bool) -> some View {
-        VStack(spacing: 10) {
-            if retry { PillButton(title: "Retry", symbol: "arrow.clockwise", prominent: true) { upload() } }
-            if hasCamera { PillButton(title: jpeg == nil ? "Take photo" : "Retake", symbol: "camera") { camera = true } }
-            PillButton(title: "Upload from Photos", symbol: "photo") { library = true }
-            PillButton(title: "Enter manually", symbol: "square.and.pencil") { manual = true }
+        VStack(spacing: Space.m) {
+            if retry { PillButton(title: "Retry", symbol: "arrow.clockwise", prominent: true, fill: true) { upload() } }
+            if hasCamera { PillButton(title: jpeg == nil ? "Take photo" : "Retake", symbol: "camera", fill: true) { camera = true } }
+            PillButton(title: "Upload from Photos", symbol: "photo", fill: true) { library = true }
+            PillButton(title: "Enter manually", symbol: "square.and.pencil", fill: true) { manual = true }
         }
+        .frame(maxWidth: Size.actionColumn)
     }
 
     private func start() {

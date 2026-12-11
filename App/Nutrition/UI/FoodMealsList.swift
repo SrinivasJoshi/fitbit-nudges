@@ -10,10 +10,7 @@ struct FoodMealsList: View {
 
     var body: some View {
         List {
-            if let error, meals != nil {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
-                    .listRowBackground(Tone.surface)
-            }
+            if meals != nil { ErrorSection(error) }
             if let meals {
                 if meals.isEmpty {
                     ContentUnavailableView {
@@ -31,24 +28,21 @@ struct FoodMealsList: View {
                 }
                 .listRowBackground(Tone.surface)
             } else if let error {
-                ContentUnavailableView {
-                    Label("Couldn’t load meals", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error)
-                } actions: {
-                    PillButton(title: "Retry", symbol: "arrow.clockwise", busy: false) { Task { await load() } }
-                }
-                .listRowBackground(Color.clear)
+                LoadFailedRow(title: "Couldn’t load meals", error: error) { reload() }
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200).listRowBackground(Color.clear)
+                LoadingRow()
             }
         }
         .surfaceRows()
         .searchable(text: $query, prompt: "Search meals")
         .refreshable { await load() }
-        .task(id: query) { await load() }
+        .task(id: query) {
+            if !query.isEmpty { try? await Task.sleep(for: Motion.searchDebounce) }
+            guard !Task.isCancelled else { return }
+            await load()
+        }
         .navigationDestination(for: Meal.self) { MealDetailScreen(meal: $0, changed: reload) }
-        .floatingButtons { PillButton(title: "New meal", symbol: "plus", prominent: true) { creating = true } }
+        .floatingButtons { FloatingAddButton(label: "New meal") { creating = true } }
         .sheet(isPresented: $creating) { FoodMealBuilder(original: nil, saved: reload) }
         #if AIR_DIAGNOSTICS
         // --food-open meal-detail | meal-edit | meal-new: push the first meal (and edit it) or open the builder without a tap.
@@ -83,16 +77,8 @@ private struct MealRow: View {
     @State private var detail: MealDetail?
 
     var body: some View {
-        Group {
-            if let detail {
-                FoodMacroRow(note: "\(detail.items.count) \(detail.items.count == 1 ? "item" : "items") · \(Food.number(detail.rawGrams)) g",
-                             protein: detail.totals.protein, carbs: detail.totals.carbs, fat: detail.totals.fat,
-                             kcal: detail.totals.kcal ?? 0, small: true) { Text(meal.name) }
-            } else {
-                Text(meal.name).lineLimit(1).foregroundStyle(Tone.ink).padding(.vertical, 2)
-            }
-        }
-        .task(id: meal.updatedAt) { detail = try? await FoodAPI.meal(meal.id) }
+        FoodMealSummaryRow(meal: meal, detail: detail)
+            .task(id: meal.updatedAt) { detail = try? await FoodAPI.meal(meal.id) }
     }
 }
 
@@ -126,16 +112,9 @@ private struct MealDetailScreen: View {
                         .listRowBackground(Tone.surface)
                 }
             } else if let error {
-                ContentUnavailableView {
-                    Label("Couldn’t load this meal", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error)
-                } actions: {
-                    PillButton(title: "Retry", symbol: "arrow.clockwise", busy: false) { Task { await load() } }
-                }
-                .listRowBackground(Color.clear)
+                LoadFailedRow(title: "Couldn’t load this meal", error: error) { Task { await load() } }
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200).listRowBackground(Color.clear)
+                LoadingRow()
             }
         }
         .surfaceRows()
@@ -160,7 +139,7 @@ private struct MealDetailScreen: View {
         catch { if let text = APIError.message(for: error) { self.error = text } }
     }
 
-    private func header(_ text: String) -> some View { Text(text).textCase(nil) }
+    private func header(_ text: String) -> some View { Text(text) }
 
     @ViewBuilder private func nutrients(_ n: NutrientTotals) -> some View {
         row("Calories", n.kcal, "kcal")

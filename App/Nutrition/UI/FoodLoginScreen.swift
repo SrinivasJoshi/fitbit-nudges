@@ -10,32 +10,31 @@ struct FoodLoginScreen: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "lock").font(.system(size: 28, weight: .semibold)).foregroundStyle(Tone.moss)
-                .frame(width: 64, height: 64)
-                .background(Tone.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        VStack(alignment: .leading, spacing: Space.l) {
+            Image(systemName: "lock").font(.title.weight(.semibold)).foregroundStyle(Tone.moss)
+                .frame(width: Size.iconTile, height: Size.iconTile)
+                .background(Tone.surface, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
                 .frame(maxWidth: .infinity)
-            Text("Food log").font(.system(size: 28, weight: .bold)).foregroundStyle(Tone.ink)
-                .frame(maxWidth: .infinity).padding(.top, 8)
+            Text("Food log").font(.screenTitle).foregroundStyle(Tone.ink)
+                .frame(maxWidth: .infinity).padding(.top, Space.m)
             Text("Log in once. This iPhone stays signed in.").foregroundStyle(Tone.ink2)
-                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.bottom, 18)
-            Text("Password").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.ink2).padding(.horizontal, 6)
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.bottom, Space.xl)
+            Text("Password").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.ink2).padding(.horizontal, Space.s)
             SecureField("", text: $password)
                 .font(.title3).textContentType(.password).submitLabel(.go).focused($focused)
                 .onSubmit(logIn)
-                .padding(.horizontal, 18).frame(height: 56)
-                .background(Tone.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .padding(.horizontal, Space.xl).frame(height: Size.field)
+                .background(Tone.surface, in: RoundedRectangle(cornerRadius: Radius.field, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
                     .strokeBorder(error == nil ? Color.clear : Tone.signal, lineWidth: 1.5))
             Spacer()
-            VStack(alignment: .trailing, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 if let error { Text(error).font(.subheadline).foregroundStyle(Tone.signal) }
-                PillButton(title: "Log in", prominent: lockedUntil == nil, busy: busy, action: logIn)
+                PillButton(title: "Log in", prominent: lockedUntil == nil, busy: busy, fill: true, action: logIn)
                     .disabled(password.isEmpty || busy || lockedUntil != nil)
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 24).padding(.top, 120).padding(.bottom, 24)
+        .padding(.horizontal, Space.xxxl).padding(.top, 120).padding(.bottom, Space.xxxl)
         .screenBackground()
         .onAppear {
             focused = true
