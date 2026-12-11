@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Log a saved meal or loose ingredients. A sheet; Today reloads when it closes.
+/// Log a saved meal or loose ingredients. A sheet; Save closes it at once and Today shows the entry
+/// while it saves (DayState.apply).
 struct FoodAddEntry: View {
-    let date: String
+    let state: DayState
     var category: FoodCategory? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -16,13 +17,12 @@ struct FoodAddEntry: View {
     @State private var byIngredients = false
     @State private var lines: [FoodIngredientLine] = []
     @State private var name = ""
-    @State private var busy = false
     @State private var error: String?
 
-    init(date: String, category: FoodCategory? = nil) {
-        self.date = date; self.category = category
+    init(state: DayState, category: FoodCategory? = nil) {
+        self.state = state; self.category = category
         _picked = State(initialValue: category ?? Self.byTime())
-        _day = State(initialValue: Food.date(date) ?? Date())
+        _day = State(initialValue: Food.date(state.date) ?? Date())
         #if AIR_DIAGNOSTICS
         // --food-ingredients: start in ingredients mode (simulator screenshots).
         _byIngredients = State(initialValue: ProcessInfo.processInfo.arguments.contains("--food-ingredients"))
@@ -52,7 +52,7 @@ struct FoodAddEntry: View {
             }
             .contentMargins(.top, Space.xl, for: .scrollContent)
             .sheetChrome("Add food", cancel: { dismiss() },
-                         save: SheetSave(enabled: canSave, busy: busy) { Task { await save() } })
+                         save: SheetSave(enabled: canSave, action: save))
             .task { await loadMeals() }
         }
     }
@@ -124,19 +124,26 @@ struct FoodAddEntry: View {
         pickedMeal = meal.id; error = nil
     }
 
-    private func save() async {
-        busy = true; defer { busy = false }
-        do {
-            if byIngredients {
-                guard let items = lines.items else { return }
-                let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                _ = try await FoodAPI.logItems(date: Food.day(day), category: picked, items: items, name: title.isEmpty ? nil : title)
-            } else {
-                guard let detail, let f = fraction else { return }
-                _ = try await FoodAPI.logMeal(date: Food.day(day), category: picked, mealId: detail.id, portion: .fraction(f))
+    private func save() {
+        let date = Food.day(day), category = picked
+        if byIngredients {
+            guard let items = lines.items else { return }
+            let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let entry = LogEntry.pending(date: date, category: category, kind: "ingredients",
+                                         name: title.isEmpty ? lines.map(\.ingredient.name).joined(separator: ", ") : title,
+                                         grams: lines.grams, totals: lines.totals, items: lines.logItems)
+            state.apply({ $0.put(entry) }) {
+                _ = try await FoodAPI.logItems(date: date, category: category, items: items, name: title.isEmpty ? nil : title)
             }
-            dismiss()
-        } catch { handle(error) }
+        } else {
+            guard let detail, let f = fraction else { return }
+            let entry = LogEntry.pending(date: date, category: category, kind: "meal", mealId: detail.id, name: detail.name,
+                                         fraction: f, grams: detail.rawGrams * f, totals: detail.totals.scaled(f))
+            state.apply({ $0.put(entry) }) {
+                _ = try await FoodAPI.logMeal(date: date, category: category, mealId: detail.id, portion: .fraction(f))
+            }
+        }
+        dismiss()
     }
 
     private func handle(_ error: Error) { if let text = APIError.message(for: error) { self.error = text } }

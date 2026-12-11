@@ -8,6 +8,9 @@ struct FoodMealsList: View {
     @State private var error: String?
     @State private var autoOpen: Meal?
     @State private var creating = false
+    @State private var speaking = false
+    @State private var spoken: MealVoiceResult?   // set by the speak sheet; the builder opens once it has closed
+    @State private var building: MealVoiceResult?
 
     private var meals: [Meal]? { all?.filter { Food.matches(query, $0.name) } }
 
@@ -42,8 +45,17 @@ struct FoodMealsList: View {
         .refreshable { await load() }
         .task { await load() }
         .navigationDestination(for: Meal.self) { MealDetailScreen(meal: $0, changed: reload) }
-        .floatingButtons { FloatingAddButton(label: "New meal") { creating = true } }
+        .floatingButtons {
+            HStack(spacing: Space.m) {
+                Button { creating = true } label: { FoodBarPill(title: "Add manually", symbol: "plus", filled: false) }
+                    .buttonStyle(PressStyle())
+                Button { speaking = true } label: { FoodBarPill(title: "Speak", symbol: "mic.fill", filled: true) }
+                    .buttonStyle(PressStyle())
+            }
+        }
         .sheet(isPresented: $creating) { FoodMealBuilder(original: nil, saved: reload) }
+        .sheet(isPresented: $speaking, onDismiss: { building = spoken; spoken = nil }) { FoodMealVoiceScreen { spoken = $0 } }
+        .sheet(item: $building) { FoodMealBuilder(original: nil, draft: $0, saved: reload) }
         #if AIR_DIAGNOSTICS
         // --food-open meal-detail | meal-edit | meal-new: push the first meal (and edit it) or open the builder without a tap.
         .onChange(of: all) {

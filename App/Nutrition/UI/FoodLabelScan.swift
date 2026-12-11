@@ -47,7 +47,7 @@ struct FoodLabelScan: View {
     @ViewBuilder private var status: some View {
         if job != nil {
             ContentUnavailableView {
-                Label { Text("Reading the label…") } icon: { ProgressView().controlSize(.large) }
+                Label { Text("Reading the label…") } icon: { Image(systemName: "text.viewfinder").breathing() }
             } description: { Text("Finding values per 100 g") }
         } else if unreadable || error != nil {
             ContentUnavailableView {

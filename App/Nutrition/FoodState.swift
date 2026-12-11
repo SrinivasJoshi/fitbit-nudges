@@ -26,6 +26,10 @@ import Observation
     /// Set when day was read from disk at launch; a failed first load then shows the offline banner.
     private var fromDisk = false
     var error: String?
+    /// Saves still on their way to the server. Loads don't replace the day meanwhile (it would drop the change).
+    private var saving = 0
+    /// Only the newest load may set the day, so an older, slower answer never overwrites it.
+    private var generation = 0
     var isToday: Bool { date == Food.today() }
     /// The previous day is still on screen while the new date loads.
     var stale: Bool { day != nil && day?.date != date }
@@ -37,10 +41,12 @@ import Observation
 
     func load() async {
         let requested = date
+        generation += 1
+        let mine = generation
         loading = true; defer { loading = false }
         do {
             let fresh = try await FoodAPI.day(requested)
-            guard requested == date else { return }
+            guard requested == date, mine == generation, saving == 0 else { return }
             day = fresh; error = nil; cached = false; fromDisk = false
             if requested == Food.today() { try? JSONEncoder().encode(fresh).write(to: Self.cacheFile) }   // offline launches open on today
         } catch {
@@ -59,8 +65,22 @@ import Observation
         error = nil
     }
 
-    func delete(_ entry: LogEntry) async {
-        do { try await FoodAPI.deleteEntry(entry.id); await load() } catch { handle(error) }
+    /// Optimistic save: shows the change at once, saves in the background, then reloads the server's day.
+    /// If the save fails, that reload undoes the change and the error says why.
+    func apply(_ change: (inout DayLog) -> Void, save: @escaping () async throws -> Void) {
+        if var shown = day { change(&shown); day = shown }
+        saving += 1
+        Task {
+            var failure: String?
+            do { try await save() } catch { failure = APIError.message(for: error).map { "Not saved. \($0)" } }
+            saving -= 1
+            if saving == 0 { await load() }
+            if let failure { error = failure }   // after the reload, which clears errors
+        }
+    }
+
+    func delete(_ entry: LogEntry) {
+        apply({ $0.remove(entry.id) }) { try await FoodAPI.deleteEntry(entry.id) }
     }
 
     private static func readCache() -> DayLog? {

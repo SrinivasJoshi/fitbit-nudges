@@ -22,6 +22,7 @@ struct FoodIngredientForm: View {
     @State private var error: String?
     @State private var confirmingArchive = false
     @State private var viewingPhoto = false
+    @State private var image: UIImage?   // the scanned photo, decoded once
 
     private var editing: Ingredient? { original ?? loaded }
     private var genericName: String? { trimmed(generic)?.lowercased() }
@@ -40,19 +41,18 @@ struct FoodIngredientForm: View {
             Form {
                 if let scan {
                     Section {
-                        Text(scan.basis == "derivedFromServing" ? "Converted from per serving to per 100 g." : "Values per 100 g, as printed.")
-                            .foregroundStyle(Tone.ink2)
-                        if photo != nil { Button("View photo") { viewingPhoto = true }.foregroundStyle(Tone.moss) }
+                        if image != nil { Button { viewingPhoto = true } label: { scanSummary(scan) } } else { scanSummary(scan) }
                         ForEach(scan.warnings ?? [], id: \.self) {
                             Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.signal)
                         }
-                    } header: { Text("Read from your photo") }
+                    }
                     .listRowBackground(Tone.surface)
                 }
 
                 Section {
-                    text("Name", $name, placeholder: "Required", check: doubtful(scan?.ingredient.name, scan?.confidence.name))
-                    text("Brand", $brand, check: doubtful(scan?.ingredient.brand, scan?.confidence.brand))
+                    text("Name", $name, placeholder: "e.g. Amul Malai Paneer",
+                         flag: scan != nil && (trimmed(name) == nil || unchecked(name, scan?.ingredient.name, scan?.confidence.name)))
+                    text("Brand", $brand, flag: unchecked(brand, scan?.ingredient.brand, scan?.confidence.brand))
                     text("Generic name", $generic, placeholder: "e.g. paneer").textInputAutocapitalization(.never)
                     if let genericName {
                         Toggle(isOn: $isDefault) {
@@ -60,35 +60,34 @@ struct FoodIngredientForm: View {
                             Text("Saying “\(genericName)” by voice picks this one.")
                         }
                         .tint(Tone.moss)
+                        .listRowBackground(Tone.surface)
                     }
                 } header: { Text("Details") }
-                .listRowBackground(Tone.surface)
 
                 Section {
                     field("Calories", "kcal", $kcal, read: scan.map { ($0.ingredient.kcal, $0.confidence.kcal) })
                     field("Protein", "g", $protein, read: scan.map { ($0.ingredient.protein, $0.confidence.protein) })
                     field("Carbs", "g", $carbs, read: scan.map { ($0.ingredient.carbs, $0.confidence.carbs) })
                     field("Fat", "g", $fat, read: scan.map { ($0.ingredient.fat, $0.confidence.fat) })
-                    field("Fibre", "g", $fibre, placeholder: "–", read: scan.map { ($0.ingredient.fibre, $0.confidence.fibre) })
+                    field("Fibre", "g", $fibre, placeholder: "–", required: false, read: scan.map { ($0.ingredient.fibre, $0.confidence.fibre) })
                 } header: { Text("Per 100 g") } footer: {
-                    FoodHint(scan != nil ? "Fibre can stay empty if the label doesn’t list it. Fields marked Check are ones the label didn’t make clear. Nothing is guessed: empty means not found."
+                    FoodHint(scan != nil ? "Highlighted rows are empty or weren’t clear on the label: check them against the photo. Fibre can stay empty if the label doesn’t list it."
                              : "Fibre can stay empty if the label doesn’t list it.")
                 }
-                .listRowBackground(Tone.surface)
 
                 ErrorSection(error)
 
                 if editing != nil {
                     Section {
                         Button("Archive ingredient", role: .destructive) { confirmingArchive = true }.disabled(busy)
-                    } footer: { FoodHint("Meals using it keep working. Past logs never change.") }
+                    }
                     .listRowBackground(Tone.surface)
                 }
             }
             .sheetChrome(scan != nil ? "Review label" : editing == nil ? "New ingredient" : "Ingredient", cancel: { dismiss() },
                          save: SheetSave(enabled: valid, busy: busy) { Task { await save() } })
             .sheet(isPresented: $viewingPhoto) {
-                if let image = photo.flatMap(UIImage.init(data:)) {
+                if let image {
                     Image(uiImage: image).resizable().scaledToFit().padding().presentationDetents([.medium, .large])
                 }
             }
@@ -96,6 +95,7 @@ struct FoodIngredientForm: View {
                 Button("Archive", role: .destructive) { Task { await archive() } }
             } message: { Text("It leaves search. Meals using it keep working.") }
             .onAppear {
+                if image == nil { image = photo.flatMap(UIImage.init(data:)) }
                 if let original { fill(original) }
                 else if let v = scan?.ingredient, name.isEmpty, kcal.isEmpty {
                     name = v.name ?? ""; brand = v.brand ?? ""
@@ -115,27 +115,45 @@ struct FoodIngredientForm: View {
         }
     }
 
-    private func text(_ label: String, _ text: Binding<String>, placeholder: String = "Optional", check: Bool = false) -> some View {
-        LabeledContent { TextField(placeholder, text: text).multilineTextAlignment(.trailing) } label: { title(label, check: check) }
-    }
-
-    /// read: the scanned value and its confidence, to mark unclear values and say "Not found" for missing ones.
-    private func field(_ label: String, _ unit: String, _ text: Binding<String>, placeholder: String = "0",
-                       read: (value: Double?, confidence: Double?)? = nil) -> some View {
-        LabeledContent {
-            FoodUnitField(text: text, unit: unit, placeholder: read.map { $0.value == nil } == true ? "Not found" : placeholder)
-        } label: { title(label, check: doubtful(read?.value, read?.confidence)) }
-    }
-
-    private func title(_ label: String, check: Bool) -> some View {
-        HStack(spacing: Space.s) {
-            Text(label)
-            if check { Text("Check").font(.caption.weight(.semibold)).foregroundStyle(Tone.signal) }
+    /// The photo, what was read and how. Tapping it opens the photo.
+    private func scanSummary(_ scan: LabelScan) -> some View {
+        HStack(spacing: Space.l) {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: Size.iconTile, height: Size.iconTile)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.field, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text("Read from your photo").foregroundStyle(Tone.ink)
+                Text(scan.basis == "derivedFromServing" ? "Converted from per serving to per 100 g" : "Values per 100 g, as printed")
+                    .font(.subheadline).foregroundStyle(Tone.ink2)
+            }
+            Spacer(minLength: 0)
+            if image != nil { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Tone.ink3) }
         }
     }
 
-    /// A scanned value the model wasn't sure of (confidence < 0.8).
-    private func doubtful<T>(_ value: T?, _ confidence: Double?) -> Bool { value != nil && (confidence ?? 0) < 0.8 }
+    /// flag: a soft moss tint on rows to fill in or check (label review only). Not red: nothing is wrong yet.
+    private func text(_ label: String, _ text: Binding<String>, placeholder: String = "Optional", flag: Bool = false) -> some View {
+        LabeledContent(label) { TextField(placeholder, text: text).multilineTextAlignment(.trailing) }
+            .listRowBackground(flag ? Tone.mossSoft : Tone.surface)
+    }
+
+    /// read: the scanned value and its confidence, to mark unclear values and say "Not found" for missing ones.
+    private func field(_ label: String, _ unit: String, _ text: Binding<String>, placeholder: String = "0", required: Bool = true,
+                       read: (value: Double?, confidence: Double?)? = nil) -> some View {
+        let missing = required && Food.decimal(text.wrappedValue) == nil
+        let flag = read != nil && (missing || unchecked(text.wrappedValue, read?.value.map { self.text($0) }, read?.confidence))
+        return LabeledContent(label) {
+            FoodUnitField(text: text, unit: unit, placeholder: read.map { $0.value == nil } == true ? "Not found" : placeholder)
+        }
+        .listRowBackground(flag ? Tone.mossSoft : Tone.surface)
+    }
+
+    /// A scanned value the model wasn't sure of (confidence < 0.8) that hasn't been edited yet.
+    private func unchecked(_ current: String, _ scanned: String?, _ confidence: Double?) -> Bool {
+        guard let scanned else { return false }
+        return current == scanned && (confidence ?? 0) < 0.8
+    }
 
     private func trimmed(_ s: String) -> String? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t

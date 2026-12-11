@@ -42,8 +42,6 @@ private struct FoodDayView: View {
                     if day.isEmpty {
                         ContentUnavailableView {
                             Label(state.isToday ? "Nothing logged today" : "Nothing logged", systemImage: "fork.knife")
-                        } description: {
-                            Text("Hold + and say it like you would to a friend: “poha for breakfast, one plate”.")
                         }
                         .listRowBackground(Color.clear)
                     } else {
@@ -63,20 +61,21 @@ private struct FoodDayView: View {
             .refreshable { await state.load() }
             .task(id: state.date) { await state.load() }
             .toolbar(.hidden, for: .navigationBar)   // the header row holds the date and the gear
-            .floatingButtons { FoodAddMenu(hold: hold, pick: { adding = $0 }) { handoff = $0; adding = .speak } }
+            .floatingButtons { FoodAddBar(hold: hold, savedMeal: { adding = .savedMeal }) { handoff = $0; adding = .speak } }
             .overlay(alignment: .bottom) { if let since = hold.since { FoodHoldOverlay(hold: hold, since: since) } }
             .sheet(isPresented: $showingSettings, onDismiss: reload) { FoodSettingsScreen(session: session) }
-            .sheet(item: $adding, onDismiss: { handoff = nil; reload() }) { action in
+            .sheet(item: $adding, onDismiss: { handoff = nil }) { action in
                 switch action {
-                case .savedMeal: FoodAddEntry(date: state.date)
+                case .savedMeal: FoodAddEntry(state: state)
                 case .newIngredient: FoodIngredientForm(original: nil)
                 case .labelCamera: FoodLabelScan(source: .camera)
                 case .labelPhotos: FoodLabelScan(source: .photos)
-                case .speak: FoodVoiceScreen(date: state.date, handoff: handoff)
+                case .speak: FoodVoiceScreen(state: state, handoff: handoff)
                 }
             }
-            .sheet(item: $addingTo, onDismiss: reload) { FoodAddEntry(date: state.date, category: $0) }
-            .sheet(item: $editing, onDismiss: reload) { FoodEditEntry(entry: $0) }
+            // Adding, editing and voice save optimistically through state.apply, which reloads by itself.
+            .sheet(item: $addingTo) { FoodAddEntry(state: state, category: $0) }
+            .sheet(item: $editing) { FoodEditEntry(entry: $0, state: state) }
             .onChange(of: state.day, initial: true) { openForTesting() }   // initial: day may already be there from the cache
             .sheet(isPresented: $picking) { FoodDayPicker(selected: state.date) { state.show($0) } }
         }
@@ -152,8 +151,11 @@ private struct FoodDayView: View {
                         Text(entry.displayName)
                     }
                 }
+                    .disabled(entry.isPending)   // not saved yet: nothing to open
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button("Delete", systemImage: "trash", role: .destructive) { Task { await state.delete(entry) } }
+                        if !entry.isPending {
+                            Button("Delete", systemImage: "trash", role: .destructive) { state.delete(entry) }
+                        }
                     }
             }
             .listRowBackground(Tone.surface)

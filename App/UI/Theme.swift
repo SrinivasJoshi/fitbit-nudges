@@ -30,7 +30,7 @@ enum Size {
     static let numberField: CGFloat = 88  // inline grams / amount box
     static let dayCircle: CGFloat = 40    // weekday toggles (tap area stays `hit`)
     static let iconTile: CGFloat = 64
-    static let micTile: CGFloat = 84
+    static let micTile: CGFloat = 132   // the mic on the voice screen
     static let actionColumn: CGFloat = 280  // max width of stacked full-width pills
 }
 
@@ -39,10 +39,27 @@ enum Motion {
     static let fade = Animation.easeOut(duration: 0.2)
     static let fill = Animation.spring(duration: 0.5, bounce: 0.1)
     static let breathe = Animation.easeInOut(duration: 0.9).repeatForever()
-    /// How long + must be held before it records.
+}
+
+/// Voice logging: every timing and threshold in one place (FoodVoiceScreen, FoodVoiceHold).
+enum VoiceTuning {
+    /// How long Speak must be held before it records (the iOS long press is 0.5 s).
     static let holdDelay = Duration.milliseconds(250)
     /// How far a hold must slide (points) to lock or cancel.
-    static let dragCommit: CGFloat = 60}
+    static let dragCommit: CGFloat = 60
+    /// A recording sends itself after this long, whatever is happening.
+    static let limit: TimeInterval = 60
+    /// Quiet this long after you've spoken: it sends. Long, so thinking mid-sentence doesn't cut you off.
+    static let pause: TimeInterval = 15
+    /// Nothing said this long from the start: it closes.
+    static let idle: TimeInterval = 8
+    /// Louder than the room by this much (dB) counts as speaking…
+    static let speechAboveRoom: Float = 10
+    /// …for this many ticks in a row (a click as the mic starts isn't speech).
+    static let speechTicks = 4
+    /// How often the level is read (waveform and pause detection).
+    static let tick = Duration.milliseconds(50)
+}
 
 /// Point sizes for the few large numbers; they scale with Dynamic Type via `scaledFont`.
 enum TextSize {
@@ -162,9 +179,47 @@ struct ErrorSection: View {
     }
 }
 
-/// The spinner row a list shows before its first load.
+/// What a list shows before its first load: grey rows in the shape of the real ones (no spinner).
 struct LoadingRow: View {
-    var body: some View { ProgressView().frame(maxWidth: .infinity, minHeight: 200).listRowBackground(Color.clear) }
+    var rows = 3
+    var body: some View {
+        Section {
+            ForEach(0..<rows, id: \.self) { _ in
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text("Placeholder food name")
+                        Text("P 00g  C 00g  F 00g").font(.subheadline)
+                    }
+                    Spacer()
+                    Text("000").font(.title3)
+                }
+                .padding(.vertical, Space.xs)
+            }
+        }
+        .listRowBackground(Tone.surface)
+        .redacted(reason: .placeholder)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading")
+    }
+}
+
+/// Fades in and out while something is being worked on: the app's quiet stand-in for a spinner.
+private struct Breathing: ViewModifier {
+    let on: Bool
+    @State private var dim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content.opacity(dim ? 0.35 : 1)
+            .onAppear { update(on) }
+            .onChange(of: on) { _, now in update(now) }
+    }
+    private func update(_ now: Bool) {
+        if now && !reduceMotion { withAnimation(Motion.breathe) { dim = true } } else { withAnimation(Motion.fade) { dim = false } }
+    }
+}
+
+extension View {
+    func breathing(_ on: Bool = true) -> some View { modifier(Breathing(on: on)) }
 }
 
 /// "Couldn't load …" with the reason and a Retry pill, as a list row.

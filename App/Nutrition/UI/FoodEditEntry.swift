@@ -1,18 +1,18 @@
 import SwiftUI
 
-/// Edit one log entry. A sheet; Today reloads when it closes.
+/// Edit one log entry. A sheet; Save and Delete close it at once and Today shows the change while it saves
+/// (DayState.apply).
 struct FoodEditEntry: View {
     let entry: LogEntry
+    let state: DayState
     @Environment(\.dismiss) private var dismiss
     @State private var fraction: Double?
     @State private var category: FoodCategory
     @State private var date: Date
-    @State private var busy = false
     @State private var confirmingDelete = false
-    @State private var error: String?
 
-    init(entry: LogEntry) {
-        self.entry = entry
+    init(entry: LogEntry, state: DayState) {
+        self.entry = entry; self.state = state
         _fraction = State(initialValue: entry.portionFraction ?? 1)
         _category = State(initialValue: entry.category)
         _date = State(initialValue: Food.date(entry.logDate) ?? Date())
@@ -62,21 +62,17 @@ struct FoodEditEntry: View {
                     FoodHint(isMeal ? "Portions rescale from what you logged. Later recipe edits never change this entry."
                                 : "To change amounts, delete this entry and add it again.")
                 }
-                ErrorSection(error)
                 Section {
                     Button("Delete entry", role: .destructive) { confirmingDelete = true }
                         .frame(maxWidth: .infinity, minHeight: Size.hit)
-                        .disabled(busy)
                 }
               }
               .listRowBackground(Tone.surface)
             }
             .sheetChrome("Edit entry", cancel: { dismiss() },
-                         save: SheetSave(enabled: change != EntryChange() && !(isMeal && fraction == nil), busy: busy) {
-                             run { _ = try await FoodAPI.updateEntry(entry.id, change) }
-                         })
+                         save: SheetSave(enabled: change != EntryChange() && !(isMeal && fraction == nil), action: save))
             .confirmationDialog("Delete this entry?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-                Button("Delete entry", role: .destructive) { run { try await FoodAPI.deleteEntry(entry.id) } }
+                Button("Delete entry", role: .destructive) { state.delete(entry); dismiss() }
             }
         }
     }
@@ -88,11 +84,11 @@ struct FoodEditEntry: View {
         return entry.grams.map { "\(items) · \(Food.number($0)) g" } ?? items
     }
 
-    private func run(_ action: @escaping () async throws -> Void) {
-        busy = true; error = nil
-        Task {
-            do { try await action(); dismiss() } catch { self.error = APIError.message(for: error) }
-            busy = false
-        }
+    private func save() {
+        let change = change, id = entry.id
+        var updated = isMeal ? entry.portioned(fraction ?? oldFraction) : entry
+        updated.logDate = Food.day(date); updated.category = category
+        state.apply({ $0.put(updated, replacing: id) }) { _ = try await FoodAPI.updateEntry(id, change) }
+        dismiss()
     }
 }

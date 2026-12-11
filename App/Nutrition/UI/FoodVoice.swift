@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Speak what you ate → parse → (answer questions) → confirm. Nothing is logged until Confirm.
 struct FoodVoiceScreen: View {
-    let date: String
+    let state: DayState
     var handoff: FoodVoiceHandoff?   // a recording started by holding + on Today
     @Environment(\.dismiss) private var dismiss
     @State private var phase = Phase.recording
@@ -15,9 +15,10 @@ struct FoodVoiceScreen: View {
     @State private var error: String?
     @State private var retry: (() async -> Void)?   // the last parse, for "Retry" (the recording is kept)
     @State private var addingIngredient = false
+    @State private var levels = [CGFloat](repeating: 0, count: 32)   // mic level, 0…1, newest last
+    @Environment(\.scenePhase) private var scene
 
     private enum Phase { case recording, typing, working(String?), draft(VoiceDraft), failed(String) }
-    private static let limit: TimeInterval = 30
 
     var body: some View {
         NavigationStack {
@@ -35,23 +36,25 @@ struct FoodVoiceScreen: View {
             }
             .task { await start() }
             .onDisappear { stopRecording() }
+            // Leaving the app mid-recording stops the mic and closes the sheet.
+            .onChange(of: scene) { _, now in if now == .background, case .recording = phase { stopRecording(); dismiss() } }
         }
     }
 
     private var draft: VoiceDraft? { if case .draft(let d) = phase { d } else { nil } }
+    private var date: String { state.date }
 
     @ViewBuilder private var content: some View {
         switch phase {
         case .recording:
             Section {
-                VStack(spacing: Space.l) {
-                    Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(Tone.onMoss)
+                VStack(spacing: Space.xxl) {
+                    Image(systemName: "mic.fill").font(.system(size: Size.micTile * 0.4, weight: .semibold)).foregroundStyle(Tone.onMoss)
                         .frame(width: Size.micTile, height: Size.micTile).background(Tone.moss, in: Circle())
-                    Text("\(Format.duration(elapsed)) / \(Format.duration(Self.limit))").font(.title2).monospacedDigit().foregroundStyle(Tone.ink)
-                    Text("Listening. Say it like you would to a friend: “poha for breakfast, one plate”.")
-                        .multilineTextAlignment(.center).foregroundStyle(Tone.ink2)
+                    Waveform(levels: levels)
+                    Text(Format.duration(elapsed)).font(.title2).monospacedDigit().foregroundStyle(Tone.ink2)
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, Space.l)
+                .frame(maxWidth: .infinity).padding(.vertical, Space.xxxl)
             }
         case .typing:
             Section {
@@ -66,8 +69,8 @@ struct FoodVoiceScreen: View {
         case .working(let heard):
             Section {
                 if let heard { quote(heard) }
-                HStack(spacing: Space.l) { ProgressView(); Text("Working out what you ate…").foregroundStyle(Tone.ink) }
-            } footer: { FoodHint("Usually a few seconds.") }
+                Label("Working out what you ate…", systemImage: "sparkles").foregroundStyle(Tone.ink).breathing()
+            }
         case .draft(let d):
             draftContent(d)
         case .failed(let message):
@@ -125,13 +128,12 @@ struct FoodVoiceScreen: View {
             HStack {
                 TextField(d.question == nil ? "Change something, e.g. make it 150 grams" : "Your answer",
                           text: $answer, axis: .vertical)
-                if busy { ProgressView() } else {
-                    Button("Send", systemImage: "arrow.up.circle.fill") { let text = answer; Task { await reply(d, text) } }
-                        .labelStyle(.iconOnly).font(.title2).foregroundStyle(Tone.moss)
-                        .frame(minWidth: Size.hit, minHeight: Size.hit).contentShape(Rectangle())
-                        .buttonStyle(.borderless)
-                        .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+                Button("Send", systemImage: "arrow.up.circle.fill") { let text = answer; Task { await reply(d, text) } }
+                    .labelStyle(.iconOnly).font(.title2).foregroundStyle(Tone.moss)
+                    .frame(minWidth: Size.hit, minHeight: Size.hit).contentShape(Rectangle())
+                    .buttonStyle(.borderless)
+                    .disabled(busy || answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .breathing(busy)   // sending the answer
             }
         } footer: { FoodHint("Use the keyboard’s mic to answer by voice.") }
         if let error {
@@ -179,7 +181,7 @@ struct FoodVoiceScreen: View {
                 Text("\(d.entries.count) \(d.entries.count == 1 ? "item" : "items") · \(Food.number(kcal)) kcal")
                     .font(.subheadline).foregroundStyle(Tone.ink2)
                 Spacer()
-                PillButton(title: "Confirm", prominent: true, busy: busy) { Task { await confirm(d) } }.disabled(busy)
+                PillButton(title: "Confirm", prominent: true) { confirm(d) }.disabled(busy)
             } else {
                 Text("Answer the question to log these.").font(.subheadline).foregroundStyle(Tone.ink2)
                 Spacer()
@@ -203,14 +205,14 @@ struct FoodVoiceScreen: View {
         #endif
         switch handoff {
         case .send(let r)?: recorder = r; await send()
-        case .keep(let r)?: recorder = r; await listen()
+        case .keep(let r)?: recorder = r; await listen(kept: true)
         case nil: await record()
         }
     }
 
-    /// Records until Stop and send, or the limit, which sends by itself.
+    /// Records until Stop and send, a pause after speaking, or the limit (see listen).
     private func record() async {
-        phase = .recording; elapsed = 0; retry = nil
+        phase = .recording; elapsed = 0; retry = nil; levels = levels.map { _ in 0 }
         guard await AVAudioApplication.requestRecordPermission() else {
             phase = .failed("Microphone access is off. Turn it on in Settings, or type instead."); return
         }
@@ -223,16 +225,34 @@ struct FoodVoiceScreen: View {
         await listen()
     }
 
-    private func listen() async {
+    /// Sends after a pause once you've spoken, or at the limit; closes if nothing is said.
+    /// kept: handed over from a hold on Today, which may already hold speech, so silence sends instead of closing.
+    private func listen(kept: Bool = false) async {
+        var heard = false
+        var loud = 0   // ticks in a row above the speech level
+        var noise: Float?   // the room, in dB: a running average of the quiet ticks
+        var lastSound = recorder?.currentTime ?? 0
         while let r = recorder, r.isRecording, !Task.isCancelled {
             elapsed = r.currentTime
-            if elapsed >= Self.limit { await send(); return }
-            try? await Task.sleep(for: .milliseconds(200))
+            r.updateMeters()
+            let db = r.averagePower(forChannel: 0)
+            let room = noise ?? db
+            let above = db - room
+            levels = Array(levels.dropFirst()) + [CGFloat(min(max(above / 30, 0), 1))]   // 0…30 dB over the room → 0…1
+            if above > VoiceTuning.speechAboveRoom { loud += 1; lastSound = elapsed } else { loud = 0; noise = room * 0.95 + db * 0.05 }
+            if loud >= VoiceTuning.speechTicks { heard = true }
+            let quiet = elapsed - lastSound
+            if elapsed >= VoiceTuning.limit || (heard && quiet >= VoiceTuning.pause) { await send(); return }
+            if !heard && quiet >= VoiceTuning.idle {
+                if kept { await send() } else { stopRecording(); dismiss() }
+                return
+            }
+            try? await Task.sleep(for: VoiceTuning.tick)
         }
     }
 
     /// 16 kHz mono 16-bit PCM WAV, as /voice/parse wants.
-    nonisolated fileprivate static func startRecorder() throws -> AVAudioRecorder {
+    nonisolated static func startRecorder() throws -> AVAudioRecorder {
         // playAndRecord + mixWithOthers so KeepAlive’s silent playback isn’t interrupted.
         try AVAudioSession.sharedInstance().setCategory(.playAndRecord, options: [.mixWithOthers, .defaultToSpeaker])
         try AVAudioSession.sharedInstance().setActive(true)
@@ -241,13 +261,14 @@ struct FoodVoiceScreen: View {
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
         ])
+        r.isMeteringEnabled = true   // the waveform and the pause detection
         guard r.record() else { throw CocoaError(.fileWriteUnknown) }
         return r
     }
 
     private func stopRecording() { Self.stop(recorder); recorder = nil }
 
-    fileprivate static func stop(_ r: AVAudioRecorder?) {
+    static func stop(_ r: AVAudioRecorder?) {
         r?.stop()
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])   // KeepAlive’s category
     }
@@ -278,11 +299,35 @@ struct FoodVoiceScreen: View {
         catch { self.error = APIError.message(for: error) }
     }
 
+    /// Optimistic: closes at once and Today shows the entries while they save (DayState.apply).
     /// Idempotent on the server, so a retry after a timeout never double-logs.
-    private func confirm(_ d: VoiceDraft) async {
-        busy = true; error = nil
-        defer { busy = false }
-        do { _ = try await FoodAPI.confirmVoice(d.draftId); dismiss() } catch { self.error = APIError.message(for: error) }
+    private func confirm(_ d: VoiceDraft) {
+        let entries = d.entries.map { e in
+            LogEntry.pending(date: e.logDate, category: e.category, kind: e.kind, mealId: e.mealId, name: e.displayName,
+                             fraction: e.portionFraction, grams: e.grams,
+                             totals: NutrientTotals(kcal: e.kcal, protein: e.protein, carbs: e.carbs, fat: e.fat, fibre: e.fibre),
+                             items: e.items.enumerated().map { n, i in
+                                 LogEntryItem(id: "\(n)", entryId: "", ingredientId: i.ingredientId, grams: i.grams, kcal: i.kcal,
+                                              protein: i.protein, carbs: i.carbs, fat: i.fat, fibre: i.fibre)
+                             })
+        }
+        state.apply({ day in entries.forEach { day.put($0) } }) { _ = try await FoodAPI.confirmVoice(d.draftId) }
+        dismiss()
+    }
+}
+
+/// Live mic level as bars, newest on the right.
+struct Waveform: View {
+    let levels: [CGFloat]
+    private static let height: CGFloat = 56
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            ForEach(levels.indices, id: \.self) { i in
+                Capsule().fill(Tone.moss).frame(width: Space.xs, height: max(Space.xs, levels[i] * Self.height))
+            }
+        }
+        .frame(height: Self.height)
+        .accessibilityHidden(true)
     }
 }
 
@@ -300,15 +345,15 @@ enum FoodVoiceHandoff { case send(AVAudioRecorder), keep(AVAudioRecorder) }
     private var recorder: AVAudioRecorder?
     private var failed = false   // no permission or no mic: the sheet shows why
 
-    var locking: Bool { drag.height < -Motion.dragCommit }
-    var cancelling: Bool { !locking && drag.width < -Motion.dragCommit }
+    var locking: Bool { drag.height < -VoiceTuning.dragCommit }
+    var cancelling: Bool { !locking && drag.width < -VoiceTuning.dragCommit }
 
     func press() {
         guard !pressed else { return }
         pressed = true; drag = .zero; presses += 1
         let press = presses
         Task {
-            try? await Task.sleep(for: Motion.holdDelay)
+            try? await Task.sleep(for: VoiceTuning.holdDelay)
             guard pressed, press == presses else { return }
             since = .now
             guard await AVAudioApplication.requestRecordPermission(),

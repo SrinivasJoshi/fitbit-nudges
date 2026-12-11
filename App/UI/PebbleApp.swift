@@ -44,6 +44,7 @@ struct PebbleApp: App {
                 .environmentObject(services.liveHeart)
                 .environmentObject(services.customAlarms)
                 .tint(Tone.moss)
+                .background(KeyboardDismiss())
                 .onAppear(perform: launchArguments)
                 .onChange(of: scene) { _, state in
                     let band = services.band

@@ -15,17 +15,23 @@ enum FoodAddAction: String, Identifiable, CaseIterable {
     }
 }
 
-/// The + button. Tap: the ways to add food. Hold: talk (FoodVoiceHold; Today draws the overlay).
-struct FoodAddMenu: View {
+/// Today's bottom bar: Add saved meal on the left, Speak on the right. Speak: tap opens the voice page; hold talks (FoodVoiceHold; Today draws the overlay).
+struct FoodAddBar: View {
     let hold: FoodVoiceHold
-    let pick: (FoodAddAction) -> Void
+    let savedMeal: () -> Void
     let voice: (FoodVoiceHandoff?) -> Void
-    @State private var showing = false
     @GestureState private var pressing = false   // resets when iOS cancels the gesture without onEnded
 
     var body: some View {
-        // A toolbar Menu can't host the hold gesture, so the menu is a dialog opened on tap.
-        FloatingIcon(symbol: "plus")
+        HStack(spacing: Space.m) {
+            Button(action: savedMeal) { FoodBarPill(title: "Saved meal", symbol: "plus", filled: false) }
+                .buttonStyle(PressStyle())
+            speak
+        }
+    }
+
+    private var speak: some View {
+        FoodBarPill(title: "Speak", symbol: "mic.fill", filled: true)
             // Same press feedback as PressStyle (Theme.swift); a DragGesture can't use a ButtonStyle.
             .scaleEffect(pressing ? 0.97 : 1).opacity(pressing ? 0.85 : 1).animation(Motion.press, value: pressing)
             .gesture(DragGesture(minimumDistance: 0)
@@ -33,7 +39,7 @@ struct FoodAddMenu: View {
                 .onChanged { hold.press(); hold.drag = $0.translation }
                 .onEnded { _ in
                     switch hold.release() {
-                    case .tap: showing = true
+                    case .tap: voice(nil)
                     case .cancel: break
                     case .voice(let handoff): voice(handoff)
                     }
@@ -42,12 +48,23 @@ struct FoodAddMenu: View {
             .onChange(of: pressing) { _, now in if !now { Task { if hold.pressed { _ = hold.release(cancel: true) } } } }
             // A firm tick when the hold starts listening. (.start plays only on watchOS.)
             .sensoryFeedback(.impact(weight: .medium), trigger: hold.since) { _, new in new != nil }
-            .confirmationDialog("Add food", isPresented: $showing) {
-                ForEach(FoodAddAction.allCases) { action in Button(action.title) { pick(action) } }
-            } message: { Text("Or hold + to speak.") }
-            .accessibilityLabel("Add food")
+            .accessibilityLabel("Speak a meal")
+            .accessibilityHint("Hold to talk")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { showing = true }
+            .accessibilityAction { voice(nil) }
+    }
+}
+
+/// One capsule of the bar: moss when filled, a surface with a moss outline otherwise. Fills half the width.
+struct FoodBarPill: View {
+    let title: String, symbol: String, filled: Bool
+    var body: some View {
+        Label(title, systemImage: symbol).font(.headline)
+            .foregroundStyle(filled ? Tone.onMoss : Tone.moss)
+            .frame(maxWidth: .infinity, minHeight: Size.hit)
+            .background(filled ? Tone.moss : Tone.surface, in: Capsule())
+            .overlay { if !filled { Capsule().strokeBorder(Tone.moss, lineWidth: 1.5) } }
+            .contentShape(Capsule())
     }
 }
 
@@ -61,7 +78,7 @@ struct FloatingIcon: View {
     }
 }
 
-/// The round + as a plain button: Nudges, Ingredients and Meals. (Today's + also holds to talk: FoodAddMenu.)
+/// The round + as a plain button: Nudges, Ingredients and Meals. (Today uses FoodAddBar instead.)
 struct FloatingAddButton: View {
     let label: String
     let action: () -> Void

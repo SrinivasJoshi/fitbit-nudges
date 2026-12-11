@@ -9,7 +9,13 @@ enum FoodCategory: String, Codable, CaseIterable, Identifiable {
     var title: String { rawValue.capitalized }
 }
 
-struct NutrientTotals: Codable, Equatable { var kcal, protein, carbs, fat, fibre: Double? }
+struct NutrientTotals: Codable, Equatable {
+    var kcal, protein, carbs, fat, fibre: Double?
+    func scaled(_ f: Double) -> NutrientTotals {
+        NutrientTotals(kcal: kcal.map { $0 * f }, protein: protein.map { $0 * f }, carbs: carbs.map { $0 * f },
+                       fat: fat.map { $0 * f }, fibre: fibre.map { $0 * f })
+    }
+}
 
 struct LogEntryItem: Codable, Identifiable, Equatable {
     let id: String; let entryId: String; let ingredientId: String
@@ -30,6 +36,26 @@ struct LogEntry: Codable, Identifiable, Equatable {
     var voiceDraftId: String?
     var createdAt: Int
     var items: [LogEntryItem]?
+
+    /// Shown on Today before the server has saved it (optimistic save). It has no real id yet, so it can't be opened.
+    var isPending: Bool { id.hasPrefix("pending-") }
+
+    static func pending(date: String, category: FoodCategory, kind: String, mealId: String? = nil, name: String,
+                        fraction: Double? = nil, grams: Double?, totals: NutrientTotals, items: [LogEntryItem]? = nil) -> LogEntry {
+        LogEntry(id: "pending-\(UUID().uuidString)", logDate: date, category: category, kind: kind, mealId: mealId, displayName: name,
+                 portionFraction: fraction, grams: grams, kcal: totals.kcal ?? 0, protein: totals.protein ?? 0,
+                 carbs: totals.carbs ?? 0, fat: totals.fat ?? 0, fibre: totals.fibre, voiceDraftId: nil,
+                 createdAt: Int(Date().timeIntervalSince1970 * 1000), items: items)
+    }
+
+    /// The same entry at a new meal portion: everything scales from what was logged (as the server does).
+    func portioned(_ fraction: Double) -> LogEntry {
+        let f = fraction / (portionFraction ?? 1)
+        var e = self
+        e.portionFraction = fraction; e.grams = grams.map { $0 * f }
+        e.kcal *= f; e.protein *= f; e.carbs *= f; e.fat *= f; e.fibre = fibre.map { $0 * f }
+        return e
+    }
 
     /// "1 meal", "½ meal", "1½ meals", "120 g", "3 items".
     var portionLabel: String {
@@ -190,6 +216,14 @@ extension [FoodIngredientLine] {
         return items.count == count ? items : nil
     }
     var grams: Double { reduce(0) { $0 + ($1.amount ?? 0) } }
+    /// Each line as a log item, for an entry not saved yet.
+    var logItems: [LogEntryItem] {
+        map { line in
+            let g = line.amount ?? 0, i = line.ingredient
+            return LogEntryItem(id: line.id.uuidString, entryId: "", ingredientId: i.id, grams: g, kcal: i.kcal * g / 100,
+                                protein: i.protein * g / 100, carbs: i.carbs * g / 100, fat: i.fat * g / 100, fibre: i.fibre.map { $0 * g / 100 })
+        }
+    }
     /// Like the server: per-100 g value × grams / 100, summed; a nutrient is nil only when no line knows it (fibre).
     var totals: NutrientTotals {
         func sum(_ value: (Ingredient) -> Double?) -> Double? {
@@ -223,6 +257,33 @@ struct DayLog: Codable, Equatable {
 
     func entries(_ category: FoodCategory) -> [LogEntry] { categories[category.rawValue] ?? [] }
     var isEmpty: Bool { FoodCategory.allCases.allSatisfy { entries($0).isEmpty } }
+
+    // Optimistic changes (DayState.apply): the day as it will be once the server has saved, until it answers.
+
+    /// Adds the entry if it's for this day, or puts it back where the old one was (same id, same meal).
+    mutating func put(_ entry: LogEntry, replacing id: String? = nil) {
+        if let id, let i = categories[entry.category.rawValue]?.firstIndex(where: { $0.id == id }), entry.logDate == date {
+            categories[entry.category.rawValue]?[i] = entry
+        } else {
+            if let id { remove(id) }
+            if entry.logDate == date { categories[entry.category.rawValue, default: []].append(entry) }
+        }
+        recount()
+    }
+
+    mutating func remove(_ id: String) {
+        for key in categories.keys { categories[key]?.removeAll { $0.id == id } }
+        recount()
+    }
+
+    /// Totals from the entries, like the server: kcal and macros default to 0, fibre stays nil when nothing knows it.
+    private mutating func recount() {
+        let all = categories.values.flatMap { $0 }
+        let fibres = all.compactMap(\.fibre)
+        totals = NutrientTotals(kcal: all.reduce(0) { $0 + $1.kcal }, protein: all.reduce(0) { $0 + $1.protein },
+                                carbs: all.reduce(0) { $0 + $1.carbs }, fat: all.reduce(0) { $0 + $1.fat },
+                                fibre: fibres.isEmpty ? nil : fibres.reduce(0, +))
+    }
 }
 
 /// The server's error text is safe to show as is.

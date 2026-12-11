@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 /// Thin client for the nutrition backend (docs/NUTRITION-API.md). One function
@@ -96,6 +97,13 @@ enum FoodAPI {
         struct Body: Encodable { let transcript: String; let date: String }
         return try await send("POST", "voice/parse", body: Body(transcript: transcript, date: date), timeout: 90)
     }
+    /// A spoken recipe → ingredients with grams, for the meal builder. Saves nothing.
+    static func parseMeal(wav: Data) async throws -> MealVoiceResult {
+        try await send("POST", "voice/meal", raw: (wav, "audio/wav"), timeout: 90)
+    }
+    static func parseMeal(transcript: String) async throws -> MealVoiceResult {
+        try await send("POST", "voice/meal", body: ["transcript": transcript], timeout: 90)
+    }
     static func replyVoice(_ draftId: String, answer: String) async throws -> VoiceDraft {
         try await send("POST", "voice/drafts/\(draftId)/reply", body: ["answer": answer], timeout: 90)
     }
@@ -116,6 +124,9 @@ enum FoodAPI {
 
     private struct Ignored: Decodable {}
 
+    /// Every request with its status and time. On the Mac: Console.app → this iPhone → search "food-api".
+    private static let log = Logger(subsystem: "com.medpar.air.companion", category: "food-api")
+
     private static func send<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:], body: Encodable? = nil,
                                            raw: (data: Data, type: String)? = nil, auth: Bool = true, timeout: TimeInterval = 20) async throws -> T {
         var url = base.appendingPathComponent(path)
@@ -134,12 +145,19 @@ enum FoodAPI {
             guard let token = FoodToken.load() else { throw APIError.unauthorized("not logged in") }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
+        let started = ContinuousClock.now
+        var status = 0   // 0: no answer (offline, timeout)
+        defer {
+            let ms = Int(started.duration(to: .now) / .milliseconds(1))
+            log.notice("\(method, privacy: .public) \(path, privacy: .public) → \(status) in \(ms) ms")
+        }
         let data: Data, response: URLResponse
         do { (data, response) = try await URLSession.shared.data(for: request) }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(error.code) { throw APIError.offline }
         catch let error as URLError { throw APIError.failed(status: 0, message: error.code == .timedOut ? "The server didn’t answer." : error.localizedDescription) }
-        if let error = APIError.from(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data) {
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if let error = APIError.from(status: status, body: data) {
             // Any 401 on a signed-in call means the token was revoked: back to login, from any screen.
             if auth, case .unauthorized = error { await FoodSession.shared.expired() }
             throw error
