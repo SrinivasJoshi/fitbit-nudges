@@ -17,10 +17,11 @@ struct FoodPortionPicker: View {
         Picker("Portion", selection: $preset) {
             Text("½").tag(0.5); Text("1").tag(1.0); Text("1½").tag(1.5); Text("Custom").tag(0.0)
         }
-        .pickerStyle(.segmented).controlSize(.large)
+        .pickerStyle(.segmented).controlSize(.large).bareRow()
         .onChange(of: preset) { update() }
         if preset == 0 {
             TextField("Portion, e.g. 0.75", text: $custom).keyboardType(.decimalPad)
+                .listRowBackground(Tone.surface)
                 .onChange(of: custom) { update() }
         }
     }

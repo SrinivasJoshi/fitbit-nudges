@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Library tab: ingredients or meals. Each list owns its search and toolbar.
+/// Library tab: ingredients or meals. Each list owns its search (FoodSearchField) and + button.
 struct FoodLibraryScreen: View {
     enum Section: String, CaseIterable { case ingredients = "Ingredients", meals = "Meals" }
     @State private var section: Section = FoodAPI.debugOpen?.hasPrefix("meal") == true ? .meals : .ingredients
@@ -18,6 +18,7 @@ struct FoodLibraryScreen: View {
                 case .meals: FoodMealsList()
                 }
             }
+            .contentMargins(.top, Space.l, for: .scrollContent)   // room between the segmented control and search
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)

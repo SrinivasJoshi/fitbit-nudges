@@ -55,6 +55,15 @@ enum FoodAPI {
     // Meals
     static func meals(matching q: String = "") async throws -> [Meal] { try await send("GET", "meals", query: q.isEmpty ? [:] : ["q": q]) }
     static func meal(_ id: String) async throws -> MealDetail { try await send("GET", "meals/\(id)") }
+    /// Every meal's detail at once (one request per meal, in parallel). Missing ones are skipped.
+    static func mealDetails(_ meals: [Meal]) async -> [String: MealDetail] {
+        await withTaskGroup(of: MealDetail?.self) { group in
+            for meal in meals { group.addTask { try? await FoodAPI.meal(meal.id) } }
+            var details: [String: MealDetail] = [:]
+            for await detail in group { if let detail { details[detail.id] = detail } }
+            return details
+        }
+    }
     static func archiveMeal(_ id: String) async throws -> Meal { try await send("DELETE", "meals/\(id)") }
     static func createMeal(_ input: MealInput) async throws -> MealDetail { try await send("POST", "meals", body: input) }
     static func updateMeal(_ id: String, _ input: MealInput) async throws -> MealDetail { try await send("PUT", "meals/\(id)", body: input) }

@@ -49,7 +49,6 @@ struct FoodSettingsScreen: View {
                 .disabled(loading)
 
                 Section {
-                    LabeledContent("Status", value: "Signed in on this iPhone")
                     Button("Log out", role: .destructive) { confirmLogout = true }
                         .confirmationDialog("Log out of Air Nutrition?", isPresented: $confirmLogout, titleVisibility: .visible) {
                             Button("Log out", role: .destructive) {
@@ -57,7 +56,7 @@ struct FoodSettingsScreen: View {
                             }
                         }
                 } header: { Text("Account") } footer: {
-                    FoodHint("Logging in on another device signs this iPhone out.")
+                    FoodHint("Signed in on this iPhone. Logging in on another device signs this one out.")
                 }
                 .listRowBackground(Tone.surface)
 
@@ -81,13 +80,7 @@ struct FoodSettingsScreen: View {
     }
 
     private func field(_ title: String, unit: String, text: Binding<String>) -> some View {
-        LabeledContent(title) {
-            HStack(spacing: Space.xs) {
-                TextField("0", text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit()
-                    .frame(minHeight: Size.hit)
-                Text(unit).foregroundStyle(Tone.ink2)
-            }
-        }
+        LabeledContent(title) { FoodUnitField(text: text, unit: unit) }
     }
 
     private func load() async {

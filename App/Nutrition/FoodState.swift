@@ -23,8 +23,17 @@ import Observation
     private(set) var cached = false
     /// The last day loaded, kept across launches for offline use.
     private static let cacheFile = URL.cachesDirectory.appending(path: "food-day.json")
+    /// Set when day was read from disk at launch; a failed first load then shows the offline banner.
+    private var fromDisk = false
     var error: String?
     var isToday: Bool { date == Food.today() }
+    /// The previous day is still on screen while the new date loads.
+    var stale: Bool { day != nil && day?.date != date }
+
+    /// Opens on today's cached numbers, if any, so launch never starts on a spinner.
+    init() {
+        if let saved = Self.readCache(), saved.date == date { day = saved; fromDisk = true }
+    }
 
     func load() async {
         let requested = date
@@ -32,11 +41,13 @@ import Observation
         do {
             let fresh = try await FoodAPI.day(requested)
             guard requested == date else { return }
-            day = fresh; error = nil; cached = false
+            day = fresh; error = nil; cached = false; fromDisk = false
             if requested == Food.today() { try? JSONEncoder().encode(fresh).write(to: Self.cacheFile) }   // offline launches open on today
         } catch {
-            if requested == date, day == nil || cached, let data = try? Data(contentsOf: Self.cacheFile),
-               let saved = try? JSONDecoder().decode(DayLog.self, from: data), saved.date == requested { day = saved; cached = true }
+            guard requested == date else { handle(error); return }
+            if day?.date != requested { day = nil }   // don't show the previous day under this date's header
+            if fromDisk { cached = true }
+            else if day == nil || cached, let saved = Self.readCache(), saved.date == requested { day = saved; cached = true }
             handle(error)
         }
     }
@@ -44,12 +55,16 @@ import Observation
     func show(_ newDate: String) {
         guard newDate != date else { return }
         date = min(newDate, Food.today())
-        if day?.date != date { day = nil; cached = false }
+        if day?.date != date { cached = false; fromDisk = false }
         error = nil
     }
 
     func delete(_ entry: LogEntry) async {
         do { try await FoodAPI.deleteEntry(entry.id); await load() } catch { handle(error) }
+    }
+
+    private static func readCache() -> DayLog? {
+        (try? Data(contentsOf: cacheFile)).flatMap { try? JSONDecoder().decode(DayLog.self, from: $0) }
     }
 
     private func handle(_ error: Error) { if let text = APIError.message(for: error) { self.error = text } }

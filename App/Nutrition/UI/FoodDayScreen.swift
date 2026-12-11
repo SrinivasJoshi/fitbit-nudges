@@ -27,7 +27,7 @@ private struct FoodDayView: View {
             List {
                 Section { header }
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: Space.m, leading: Space.xxl, bottom: 0, trailing: Space.m))
                 if state.cached {
                     Section {
                         Label("Showing what was last loaded", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Tone.ink2)
@@ -37,7 +37,8 @@ private struct FoodDayView: View {
                     ErrorSection(state.error)
                 }
                 if let day = state.day {
-                    Section { SummaryCard(day: day) }.listRowBackground(Tone.surface)
+                    // While another day loads, the old one stays in place, dimmed and locked (no spinner flash).
+                    Section { SummaryCard(day: day) }.listRowBackground(Tone.surface).opacity(state.stale ? 0.4 : 1).disabled(state.stale)
                     if day.isEmpty {
                         ContentUnavailableView {
                             Label(state.isToday ? "Nothing logged today" : "Nothing logged", systemImage: "fork.knife")
@@ -47,7 +48,7 @@ private struct FoodDayView: View {
                         .listRowBackground(Color.clear)
                     } else {
                         ForEach(FoodCategory.allCases) { category in
-                            categorySection(category, entries: day.entries(category))
+                            categorySection(category, entries: day.entries(category)).opacity(state.stale ? 0.4 : 1).disabled(state.stale)
                         }
                     }
                 } else if let error = state.error {
@@ -57,25 +58,13 @@ private struct FoodDayView: View {
                 }
             }
             .surfaceRows()
-            .contentMargins(.top, 0, for: .scrollContent)
+            .contentMargins(.top, Space.m, for: .scrollContent)
             .listSectionSpacing(Space.xxl)
             .refreshable { await state.load() }
             .task(id: state.date) { await state.load() }
-            .toolbar {
-                if !state.isToday {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Today", systemImage: "arrow.uturn.backward") { state.show(Food.today()) }
-                            .labelStyle(.titleAndIcon)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
-                }
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)   // the header row holds the date and the gear
             .floatingButtons { FoodAddMenu(hold: hold, pick: { adding = $0 }) { handoff = $0; adding = .speak } }
             .overlay(alignment: .bottom) { if let since = hold.since { FoodHoldOverlay(hold: hold, since: since) } }
-            .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showingSettings, onDismiss: reload) { FoodSettingsScreen(session: session) }
             .sheet(item: $adding, onDismiss: { handoff = nil; reload() }) { action in
                 switch action {
@@ -88,7 +77,7 @@ private struct FoodDayView: View {
             }
             .sheet(item: $addingTo, onDismiss: reload) { FoodAddEntry(date: state.date, category: $0) }
             .sheet(item: $editing, onDismiss: reload) { FoodEditEntry(entry: $0) }
-            .onChange(of: state.day) { openForTesting() }
+            .onChange(of: state.day, initial: true) { openForTesting() }   // initial: day may already be there from the cache
             .sheet(isPresented: $picking) { FoodDayPicker(selected: state.date) { state.show($0) } }
         }
     }
@@ -114,70 +103,82 @@ private struct FoodDayView: View {
         }
     }
 
+    /// "Today" and the date (tap: pick a day) on the left; ‹ › and the gear on the right.
     private var header: some View {
-        HStack {
-            Button { state.show(Food.shift(state.date, by: -1)) } label: {
-                Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: Size.hit, height: Size.hit)
-            }
-            .foregroundStyle(Tone.moss)
-            .accessibilityLabel("Previous day")
-            Spacer()
-            Button { picking = true } label: {
-                VStack(spacing: Space.xxs) {
-                    Text(Food.title(state.date)).font(.screenTitle).foregroundStyle(Tone.ink)
-                    Label(Food.subtitle(state.date), systemImage: "calendar")
-                        .font(.subheadline).foregroundStyle(Tone.ink2)
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                Button { picking = true } label: {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text(Food.title(state.date)).font(.screenTitle).foregroundStyle(Tone.ink)
+                        HStack(spacing: Space.xs) {
+                            Text(Food.subtitle(state.date)).font(.subheadline)
+                            Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Tone.ink3)
+                        }
+                        .foregroundStyle(Tone.ink2)
+                    }
+                    .frame(minHeight: Size.hit)
+                    .contentShape(Rectangle())
                 }
-                .frame(minHeight: Size.hit)
+                .accessibilityLabel("Choose date, \(Food.subtitle(state.date))")
+                if !state.isToday {
+                    PillButton(title: "Back to today", symbol: "arrow.uturn.backward") { state.show(Food.today()) }
+                }
             }
-            .accessibilityLabel("Choose date, \(Food.subtitle(state.date))")
-            Spacer()
-            Button { state.show(Food.shift(state.date, by: 1)) } label: {
-                Image(systemName: "chevron.right").font(.title3.weight(.semibold)).frame(width: Size.hit, height: Size.hit)
-            }
-            .foregroundStyle(state.isToday ? Tone.ink3 : Tone.moss)
-            .disabled(state.isToday)
-            .accessibilityLabel("Next day")
+            Spacer(minLength: Space.m)
+            Button { state.show(Food.shift(state.date, by: -1)) } label: { icon("chevron.left") }
+                .foregroundStyle(Tone.moss)
+                .accessibilityLabel("Previous day")
+            Button { state.show(Food.shift(state.date, by: 1)) } label: { icon("chevron.right") }
+                .foregroundStyle(state.isToday ? Tone.ink3 : Tone.moss)
+                .disabled(state.isToday)
+                .accessibilityLabel("Next day")
+            Button { showingSettings = true } label: { icon("gearshape") }
+                .foregroundStyle(Tone.ink2)
+                .accessibilityLabel("Settings")
         }
         .buttonStyle(.borderless)
     }
 
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.title3.weight(.semibold)).frame(width: Size.hit, height: Size.hit).contentShape(Rectangle())
+    }
+
+    /// An empty meal is just its header with Add; a filled one lists its entries and their kcal.
     private func categorySection(_ category: FoodCategory, entries: [LogEntry]) -> some View {
         Section {
+            ForEach(entries) { entry in
+                Button { editing = entry } label: {
+                    FoodMacroRow(note: entry.portionLabel, protein: entry.protein, carbs: entry.carbs, fat: entry.fat, kcal: entry.kcal) {
+                        Text(entry.displayName)
+                    }
+                }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button("Delete", systemImage: "trash", role: .destructive) { Task { await state.delete(entry) } }
+                    }
+            }
+            .listRowBackground(Tone.surface)
+        } header: {
+            header(category, entries: entries)
+        }
+        .listSectionSpacing(entries.isEmpty ? Space.xs : Space.xxl)   // empty meals are just headers, so they sit closer
+    }
+
+    private func header(_ category: FoodCategory, entries: [LogEntry]) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(category.title).font(.title3.weight(.semibold)).foregroundStyle(Tone.ink)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
             if entries.isEmpty {
                 Button { addingTo = category } label: {
-                    Label {
-                        Text("Add to \(category.title)").foregroundStyle(Tone.ink2)
-                    } icon: {
-                        Image(systemName: "plus.circle.fill").foregroundStyle(Tone.moss)
-                    }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, minHeight: Size.hit, alignment: .leading)
-                    .contentShape(Rectangle())
+                    Label("Add", systemImage: "plus").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.moss)
+                        .frame(minHeight: Size.hit).contentShape(Rectangle())
                 }
-                .listRowBackground(RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
-                        .strokeBorder(Tone.hairline, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).padding(1))
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Add to \(category.title)")
             } else {
-                ForEach(entries) { entry in
-                    Button { editing = entry } label: {
-                        FoodMacroRow(note: entry.portionLabel, protein: entry.protein, carbs: entry.carbs, fat: entry.fat, kcal: entry.kcal) {
-                            Text(entry.displayName)
-                        }
-                    }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button("Delete", systemImage: "trash", role: .destructive) { Task { await state.delete(entry) } }
-                        }
-                }
-                .listRowBackground(Tone.surface)
-            }
-        } header: {
-            HStack(alignment: .firstTextBaseline) {
-                Text(category.title).font(.title3.weight(.semibold)).foregroundStyle(Tone.ink)
-                Spacer()
                 Text("\(Food.number(entries.reduce(0) { $0 + $1.kcal })) kcal")
                     .font(.subheadline).monospacedDigit().foregroundStyle(Tone.ink2)
             }
-            .accessibilityAddTraits(.isHeader)
         }
     }
 }
@@ -206,7 +207,7 @@ private struct FoodHoldOverlay: View {
         }
         .padding(Space.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .background(Tone.canvas.opacity(0.85).ignoresSafeArea())
+        .background(Tone.canvas.opacity(0.95).ignoresSafeArea())
         .allowsHitTesting(false)
     }
 }
@@ -253,7 +254,7 @@ private struct Macro: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             Text(title).font(.footnote).foregroundStyle(Tone.ink2)
-            (Text(Food.number(value, decimals: 1)).foregroundStyle(Tone.ink)
+            (Text(Food.grams(value)).foregroundStyle(Tone.ink)
              + Text(target.map { " / \(Food.number($0)) g" } ?? " g").font(.footnote).foregroundStyle(Tone.ink2))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
             if let target, target > 0 {

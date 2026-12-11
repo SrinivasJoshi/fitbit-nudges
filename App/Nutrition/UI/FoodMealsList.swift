@@ -1,15 +1,19 @@
 import SwiftUI
 
-/// Library: saved meals with search. Lives inside FoodLibraryScreen's NavigationStack.
+/// Library: saved meals with their totals, loaded once and searched on the phone. Lives inside FoodLibraryScreen's NavigationStack.
 struct FoodMealsList: View {
     @State private var query = ""
-    @State private var meals: [Meal]?
+    @State private var all: [Meal]?
+    @State private var details: [String: MealDetail] = [:]
     @State private var error: String?
     @State private var autoOpen: Meal?
     @State private var creating = false
 
+    private var meals: [Meal]? { all?.filter { Food.matches(query, $0.name) } }
+
     var body: some View {
         List {
+            FoodSearchField(prompt: "Search meals", text: $query)
             if meals != nil { ErrorSection(error) }
             if let meals {
                 if meals.isEmpty {
@@ -21,7 +25,7 @@ struct FoodMealsList: View {
                     .listRowBackground(Color.clear)
                 }
                 ForEach(meals) { meal in
-                    NavigationLink(value: meal) { MealRow(meal: meal) }
+                    NavigationLink(value: meal) { FoodMealSummaryRow(meal: meal, detail: details[meal.id]) }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await archive(meal) } }
                         }
@@ -34,21 +38,17 @@ struct FoodMealsList: View {
             }
         }
         .surfaceRows()
-        .searchable(text: $query, prompt: "Search meals")
+        .scrollDismissesKeyboard(.immediately)
         .refreshable { await load() }
-        .task(id: query) {
-            if !query.isEmpty { try? await Task.sleep(for: Motion.searchDebounce) }
-            guard !Task.isCancelled else { return }
-            await load()
-        }
+        .task { await load() }
         .navigationDestination(for: Meal.self) { MealDetailScreen(meal: $0, changed: reload) }
         .floatingButtons { FloatingAddButton(label: "New meal") { creating = true } }
         .sheet(isPresented: $creating) { FoodMealBuilder(original: nil, saved: reload) }
         #if AIR_DIAGNOSTICS
         // --food-open meal-detail | meal-edit | meal-new: push the first meal (and edit it) or open the builder without a tap.
-        .onChange(of: meals) {
+        .onChange(of: all) {
             switch FoodAPI.debugOpen {
-            case "meal-detail", "meal-edit": if autoOpen == nil { autoOpen = meals?.first }
+            case "meal-detail", "meal-edit": if autoOpen == nil { autoOpen = all?.first }
             case "meal-new": if !creating { creating = true }
             default: break
             }
@@ -60,7 +60,11 @@ struct FoodMealsList: View {
     private func reload() { Task { await load() } }
 
     private func load() async {
-        do { meals = try await FoodAPI.meals(matching: query); error = nil } catch { show(error) }
+        // Details first, then both at once, so rows never paint name-only and grow.
+        do {
+            let fresh = try await FoodAPI.meals()
+            details = await FoodAPI.mealDetails(fresh); all = fresh; error = nil
+        } catch { show(error) }
     }
 
     private func archive(_ meal: Meal) async {
@@ -70,19 +74,7 @@ struct FoodMealsList: View {
     private func show(_ error: Error) { if let text = APIError.message(for: error) { self.error = text } }
 }
 
-/// Name, then "5 items · 405 g", P/C/F and kcal once the meal's detail loads.
-// ponytail: one GET /meals/:id per visible row; add totals to GET /meals if the library grows large.
-private struct MealRow: View {
-    let meal: Meal
-    @State private var detail: MealDetail?
-
-    var body: some View {
-        FoodMealSummaryRow(meal: meal, detail: detail)
-            .task(id: meal.updatedAt) { detail = try? await FoodAPI.meal(meal.id) }
-    }
-}
-
-/// Ingredients with grams, recipe totals and per 100 g; Edit opens the builder. Pops once the meal is archived.
+/// Ingredients with grams, then whole recipe and per 100 g side by side; Edit opens the builder. Pops once the meal is archived.
 private struct MealDetailScreen: View {
     let meal: Meal
     let changed: () -> Void
@@ -101,12 +93,8 @@ private struct MealDetailScreen: View {
                     }
                 } header: { header("Ingredients") }
                 .listRowBackground(Tone.surface)
-                Section {
-                    nutrients(detail.totals)
-                } header: { header("Whole recipe · \(Food.number(detail.rawGrams)) g") }
-                if let per100 = detail.per100g {
-                    Section { nutrients(per100) } header: { header("Per 100 g") }
-                }
+                Section { nutrients(detail) } header: { header("Nutrition") }
+                    .listRowBackground(Tone.surface)
                 if let notes = detail.notes, !notes.isEmpty {
                     Section { Text(notes).foregroundStyle(Tone.ink) } header: { header("Notes") }
                         .listRowBackground(Tone.surface)
@@ -141,17 +129,32 @@ private struct MealDetailScreen: View {
 
     private func header(_ text: String) -> some View { Text(text) }
 
-    @ViewBuilder private func nutrients(_ n: NutrientTotals) -> some View {
-        row("Calories", n.kcal, "kcal")
-        row("Protein", n.protein, "g")
-        row("Carbs", n.carbs, "g")
-        row("Fat", n.fat, "g")
-        row("Fibre", n.fibre, "g")
+    /// Column titles, then one row per nutrient: whole recipe, and per 100 g when known.
+    @ViewBuilder private func nutrients(_ d: MealDetail) -> some View {
+        let whole = d.totals, per100 = d.per100g
+        HStack {
+            Spacer()
+            columns(Text("Whole · \(Food.number(d.rawGrams)) g"), per100.map { _ in Text("Per 100 g") })
+                .font(.footnote).foregroundStyle(Tone.ink2)
+        }
+        row("Calories", whole.kcal, per100?.kcal, kcal: true)
+        row("Protein", whole.protein, per100?.protein)
+        row("Carbs", whole.carbs, per100?.carbs)
+        row("Fat", whole.fat, per100?.fat)
+        row("Fibre", whole.fibre, per100?.fibre)
     }
 
-    private func row(_ title: String, _ value: Double?, _ unit: String) -> some View {
-        LabeledContent(title, value: value.map { "\(Food.number($0, decimals: 1)) \(unit)" } ?? "–")
-            .monospacedDigit()
-            .listRowBackground(Tone.surface)
+    private func row(_ title: String, _ whole: Double?, _ per100: Double??, kcal: Bool = false) -> some View {
+        func text(_ v: Double?) -> Text { Text(v.map { kcal ? "\(Food.number($0)) kcal" : "\(Food.grams($0)) g" } ?? "–") }
+        return LabeledContent(title) { columns(text(whole), per100.map(text)).foregroundStyle(Tone.ink) }.monospacedDigit()
+    }
+
+    /// Right-aligned, fixed-width columns so every row's values line up.
+    private func columns(_ first: Text, _ second: Text?) -> some View {
+        HStack(spacing: Space.xl) {
+            first.frame(minWidth: Size.numberField, alignment: .trailing)
+            if let second { second.frame(width: Size.numberField, alignment: .trailing) }
+        }
+        .lineLimit(1)
     }
 }

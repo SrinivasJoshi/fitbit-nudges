@@ -69,9 +69,10 @@ struct FoodIngredientForm: View {
                     field("Protein", "g", $protein, read: scan.map { ($0.ingredient.protein, $0.confidence.protein) })
                     field("Carbs", "g", $carbs, read: scan.map { ($0.ingredient.carbs, $0.confidence.carbs) })
                     field("Fat", "g", $fat, read: scan.map { ($0.ingredient.fat, $0.confidence.fat) })
-                    field("Fibre", "g", $fibre, placeholder: "Unknown", read: scan.map { ($0.ingredient.fibre, $0.confidence.fibre) })
+                    field("Fibre", "g", $fibre, placeholder: "–", read: scan.map { ($0.ingredient.fibre, $0.confidence.fibre) })
                 } header: { Text("Per 100 g") } footer: {
-                    if scan != nil { FoodHint("Fields marked Check are ones the label didn’t make clear. Nothing is guessed: empty means not found.") }
+                    FoodHint(scan != nil ? "Fibre can stay empty if the label doesn’t list it. Fields marked Check are ones the label didn’t make clear. Nothing is guessed: empty means not found."
+                             : "Fibre can stay empty if the label doesn’t list it.")
                 }
                 .listRowBackground(Tone.surface)
 
@@ -115,18 +116,14 @@ struct FoodIngredientForm: View {
     }
 
     private func text(_ label: String, _ text: Binding<String>, placeholder: String = "Optional", check: Bool = false) -> some View {
-        LabeledContent { TextField(placeholder, text: text).multilineTextAlignment(.trailing).frame(minHeight: Size.hit) } label: { title(label, check: check) }
+        LabeledContent { TextField(placeholder, text: text).multilineTextAlignment(.trailing) } label: { title(label, check: check) }
     }
 
     /// read: the scanned value and its confidence, to mark unclear values and say "Not found" for missing ones.
     private func field(_ label: String, _ unit: String, _ text: Binding<String>, placeholder: String = "0",
                        read: (value: Double?, confidence: Double?)? = nil) -> some View {
         LabeledContent {
-            HStack(spacing: Space.s) {
-                TextField(read.map { $0.value == nil } == true ? "Not found" : placeholder, text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit()
-                    .frame(minHeight: Size.hit)
-                Text(unit).foregroundStyle(Tone.ink2).frame(width: 40, alignment: .leading)
-            }
+            FoodUnitField(text: text, unit: unit, placeholder: read.map { $0.value == nil } == true ? "Not found" : placeholder)
         } label: { title(label, check: doubtful(read?.value, read?.confidence)) }
     }
 

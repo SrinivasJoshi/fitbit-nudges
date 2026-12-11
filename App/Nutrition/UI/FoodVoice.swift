@@ -25,7 +25,9 @@ struct FoodVoiceScreen: View {
                 Group { content }.listRowBackground(Tone.surface)
             }
             .sheetChrome(draft == nil ? "Logging by voice" : "Check and log", cancelTitle: draft == nil ? "Cancel" : "Discard", cancel: { dismiss() })
-            .safeAreaInset(edge: .bottom) { if let draft { confirmBar(draft) } }
+            .safeAreaInset(edge: .bottom) {
+                if let draft { confirmBar(draft) } else if case .recording = phase { recordingButtons }
+            }
             .sheet(isPresented: $addingIngredient) {
                 FoodIngredientForm(original: nil) { added in
                     if let draft { Task { await reply(draft, "I added \(added.name).") } }
@@ -48,12 +50,9 @@ struct FoodVoiceScreen: View {
                     Text("\(Format.duration(elapsed)) / \(Format.duration(Self.limit))").font(.title2).monospacedDigit().foregroundStyle(Tone.ink)
                     Text("Listening. Say it like you would to a friend: “poha for breakfast, one plate”.")
                         .multilineTextAlignment(.center).foregroundStyle(Tone.ink2)
-                    PillButton(title: "Stop and send", symbol: "arrow.up", prominent: true, fill: true) { Task { await send() } }
-                        .disabled(recorder == nil)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, Space.l)
             }
-            Section { Button("Type instead") { stopRecording(); phase = .typing }.frame(maxWidth: .infinity, minHeight: Size.hit, alignment: .leading) }
         case .typing:
             Section {
                 TextField("100 grams of paneer for lunch", text: $typed, axis: .vertical).lineLimit(2...6)
@@ -147,19 +146,30 @@ struct FoodVoiceScreen: View {
 
     private static let portions = [("½", "half a portion", 0.5), ("1", "one portion", 1.0), ("1½", "one and a half portions", 1.5)]
 
-    /// One-tap replies: (label, what to send, already picked).
-    private func chips(_ options: [(String, String, Bool)], _ d: VoiceDraft) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: Space.m) {
-                ForEach(options, id: \.0) { label, text, picked in
-                    // Picked stays bright (it's the selection); tapping it again does nothing.
-                    PillButton(title: label, prominent: picked) { if !picked { Task { await reply(d, text) } } }
-                        .disabled(busy)
-                        .accessibilityAddTraits(picked ? .isSelected : [])
-                }
-            }
+    /// One-tap replies: (label, what to send, already picked). More than three wrap into two columns so none is cut off.
+    @ViewBuilder private func chips(_ options: [(String, String, Bool)], _ d: VoiceDraft) -> some View {
+        let wide = options.count > 3
+        let buttons = ForEach(options, id: \.0) { label, text, picked in
+            // Picked stays bright (it's the selection); tapping it again does nothing.
+            PillButton(title: label, prominent: picked, fill: wide) { if !picked { Task { await reply(d, text) } } }
+                .disabled(busy)
+                .accessibilityAddTraits(picked ? .isSelected : [])
         }
-        .scrollIndicators(.hidden)
+        if wide {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.m), GridItem(.flexible())], spacing: Space.m) { buttons }
+        } else {
+            HStack(spacing: Space.m) { buttons }
+        }
+    }
+
+    /// Pinned to the bottom while recording, within thumb reach.
+    private var recordingButtons: some View {
+        VStack(spacing: Space.m) {
+            PillButton(title: "Stop and send", symbol: "arrow.up", prominent: true, fill: true) { Task { await send() } }
+                .disabled(recorder == nil)
+            PillButton(title: "Type instead", symbol: "keyboard", fill: true) { stopRecording(); phase = .typing }
+        }
+        .padding(.horizontal, Space.xxl).padding(.bottom, Space.l)
     }
 
     private func confirmBar(_ d: VoiceDraft) -> some View {

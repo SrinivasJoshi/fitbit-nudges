@@ -307,4 +307,10 @@ enum Food {
     static func number(_ value: Double, decimals: Int = 0) -> String {
         value.formatted(.number.precision(.fractionLength(0...decimals)).locale(Locale(identifier: "en_IN")))
     }
+    /// Local search, the same fields the server searched: true when query is empty or any field contains it.
+    static func matches(_ query: String, _ fields: String?...) -> Bool {
+        query.isEmpty || fields.contains { $0?.localizedStandardContains(query) == true }
+    }
+    /// Grams for display: whole from 10 up, one decimal below (20 · 100 · 1.4 · 0.3).
+    static func grams(_ value: Double) -> String { number(value, decimals: value < 10 ? 1 : 0) }
 }

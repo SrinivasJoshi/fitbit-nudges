@@ -43,15 +43,15 @@ struct FoodEditEntry: View {
                 if isMeal {
                     Section("Portion") { FoodPortionPicker(fraction: $fraction) }
                 }
-                Section("Meal") {
+                Section("When") {
                     Picker("Meal", selection: $category) {
                         ForEach(FoodCategory.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented).controlSize(.large)
-                }
-                Section {
+                    .pickerStyle(.segmented).controlSize(.large).bareRow()
                     DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
                         .environment(\.timeZone, Food.calendar.timeZone)
+                        // Its own rounded card under the bare picker (the section would square off its top).
+                        .listRowBackground(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(Tone.surface))
                 }
                 Section {
                     FoodNutrientsRow(totals: NutrientTotals(kcal: entry.kcal, protein: entry.protein, carbs: entry.carbs,

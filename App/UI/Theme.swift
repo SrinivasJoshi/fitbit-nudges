@@ -40,12 +40,9 @@ enum Motion {
     static let fill = Animation.spring(duration: 0.5, bounce: 0.1)
     static let breathe = Animation.easeInOut(duration: 0.9).repeatForever()
     /// How long + must be held before it records.
-    static let holdDelay = Duration.milliseconds(350)
+    static let holdDelay = Duration.milliseconds(250)
     /// How far a hold must slide (points) to lock or cancel.
-    static let dragCommit: CGFloat = 60
-    /// Pause after typing before a search runs.
-    static let searchDebounce = Duration.milliseconds(250)
-}
+    static let dragCommit: CGFloat = 60}
 
 /// Point sizes for the few large numbers; they scale with Dynamic Type via `scaledFont`.
 enum TextSize {
